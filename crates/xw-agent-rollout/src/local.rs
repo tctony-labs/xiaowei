@@ -269,19 +269,21 @@ fn delete_files(root: &Path, path: &Path, id: SessionId) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    let workspaces = root.join("quick-chat");
-    if workspaces
-        .symlink_metadata()
-        .is_ok_and(|meta| meta.is_symlink())
-    {
-        return Err(RolloutError::InvalidHistory);
-    }
-    let workspace = workspaces.join(id.to_string());
-    match workspace.symlink_metadata() {
-        Ok(meta) if meta.is_dir() && !meta.is_symlink() => fs::remove_dir_all(workspace)?,
-        Ok(_) => fs::remove_file(workspace)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+    for folder in ["quick-chat", "attachments"] {
+        let parent = root.join(folder);
+        if parent
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_symlink())
+        {
+            return Err(RolloutError::InvalidHistory);
+        }
+        let owned = parent.join(id.to_string());
+        match owned.symlink_metadata() {
+            Ok(meta) if meta.is_dir() && !meta.is_symlink() => fs::remove_dir_all(owned)?,
+            Ok(_) => fs::remove_file(owned)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
     }
     Ok(())
 }
@@ -558,6 +560,7 @@ fn release_message(message: &mut AgentMessage) {
                 thought_signature, ..
             } => *thought_signature = None,
             ContentBlock::Image { data, .. } => *data = vec![0],
+            ContentBlock::Attachment(_) => {}
         }
     }
 }

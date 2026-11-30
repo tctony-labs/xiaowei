@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, Weak},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -40,6 +41,7 @@ pub(crate) struct SessionCreation {
 pub struct AgentService {
     pub(crate) generation: Arc<dyn LlmGeneration>,
     pub(crate) host: Arc<dyn AgentHost>,
+    pub(crate) attachments: Arc<crate::attachments::AttachmentStore>,
     pub(crate) index: Option<Arc<crate::index::IndexAccess>>,
     pub(crate) rollout: Option<xw_agent_rollout::RolloutStore>,
     pub(crate) state: Arc<Mutex<State>>,
@@ -49,11 +51,20 @@ pub struct AgentService {
 
 impl AgentService {
     pub fn new(host: Arc<dyn AgentHost>) -> Self {
+        Self::with_storage(host, None)
+    }
+
+    pub(crate) fn with_storage(host: Arc<dyn AgentHost>, root: Option<PathBuf>) -> Self {
+        let attachments = Arc::new(crate::attachments::AttachmentStore::new(root.clone()));
         Self {
-            generation: Arc::new(crate::host::HostGeneration(host.clone())),
+            generation: Arc::new(crate::host::HostGeneration(
+                host.clone(),
+                Some(attachments.clone()),
+            )),
             host,
+            attachments,
             index: None,
-            rollout: None,
+            rollout: root.map(xw_agent_rollout::RolloutStore::new),
             state: Arc::new(Mutex::new(State {
                 tools: Vec::new(),
                 closed: false,
@@ -73,6 +84,7 @@ impl AgentService {
         Self {
             generation: self.generation.clone(),
             host: self.host.clone(),
+            attachments: self.attachments.clone(),
             index: self.index.clone(),
             rollout: self
                 .rollout
@@ -388,12 +400,14 @@ impl AgentService {
                 .delete(now_ms()?)
                 .map_err(crate::persistence::storage_error)?;
         }
+        self.attachments.remove_temporary_session(id);
         session.journal = None;
         session.display_history = None;
         session.deletion_announced = true;
         session.history.clear();
         session.view.runs.clear();
         session.requests.clear();
+        session.referenced_attachments.clear();
         Self::publish(
             &mut state,
             AgentEvent {

@@ -19,7 +19,9 @@ fn ready(agent: &Agent) -> Result<(), GatewayError> {
 
 pub fn error(error: AgentError) -> GatewayError {
     let code = match error {
-        AgentError::InvalidArgument(_) => ErrorCode::InvalidArgument,
+        AgentError::InvalidArgument(_) | AgentError::InvalidAttachment(_) => {
+            ErrorCode::InvalidArgument
+        }
         AgentError::NotFound(_) => ErrorCode::NotFound,
         AgentError::SessionUnavailable => ErrorCode::Conflict,
         AgentError::Conflict(_) => ErrorCode::Conflict,
@@ -42,6 +44,8 @@ pub fn registrations(agent: &Arc<Agent>) -> Vec<InvokeRegistration> {
     let read_runs = agent.clone();
     let read_run_items = agent.clone();
     let read_item_content = agent.clone();
+    let read_attachment = agent.clone();
+    let store_attachment = agent.clone();
     let set_title = agent.clone();
     let set_config = agent.clone();
     let delete = agent.clone();
@@ -191,6 +195,20 @@ pub fn registrations(agent: &Arc<Agent>) -> Vec<InvokeRegistration> {
                     .read_item_content(request)
                     .await
                     .map_err(error)
+            }
+        }),
+        api::READ_ATTACHMENT.handler(move |request, _| {
+            let agent = read_attachment.clone();
+            async move {
+                ready(&agent)?;
+                agent.service.read_attachment(request).await.map_err(error)
+            }
+        }),
+        api::STORE_ATTACHMENT.handler(move |request, _| {
+            let agent = store_attachment.clone();
+            async move {
+                ready(&agent)?;
+                agent.service.store_attachment(request).await.map_err(error)
             }
         }),
         api::SET_SESSION_CONFIG.handler(move |request, _| {

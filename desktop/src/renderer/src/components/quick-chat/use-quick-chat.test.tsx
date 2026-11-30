@@ -11,19 +11,21 @@ import {
   within,
 } from "@testing-library/react";
 import {
+  AgentAttachmentKind,
   AgentEventSchema,
   AgentModelConfigSchema,
   AgentRunStatus,
   CreateSessionRequestSchema,
   ModelDefaultsSchema,
   ModelInfoWarningCode,
+  ModelInput,
   ModelSettings,
   ModelSettingsChangedSchema,
   type ModelSettingsSnapshot,
   ModelSettingsSnapshotSchema,
   System,
 } from "proto-desktop-ts";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { bindEvent, bindHandlers } from "xiaowei-gateway";
 import { createServices } from "../../services";
 import { AgentMarkdown } from "../agent-chat/AgentMarkdown";
@@ -33,7 +35,17 @@ import { agentFixture } from "../agent-chat/test-fixture";
 import { QuickChatPanel } from "./QuickChatPanel";
 import { useQuickChat } from "./use-quick-chat";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const pngHeader = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
+const visionProviders = create(ModelSettingsSnapshotSchema, {
+  providers: [
+    { id: "provider", models: [{ id: "vision", input: [ModelInput.TEXT, ModelInput.IMAGE] }] },
+  ],
+}).providers;
 
 test.each(["card", "composer"])(
   "question replies through %s share one typed decision",
@@ -212,6 +224,421 @@ function prompt(result: { current: ReturnType<typeof useQuickChat> }, text: stri
   act(() => result.current.onDraftChange(text));
   act(() => result.current.onSend());
 }
+
+test("an attachment-only draft sends validated image and file references", async () => {
+  const app = fixture(
+    "model",
+    create(ModelSettingsSnapshotSchema, {
+      providers: [
+        {
+          id: "provider",
+          models: [
+            { id: "model", input: [ModelInput.TEXT] },
+            { id: "vision", input: [ModelInput.TEXT, ModelInput.IMAGE] },
+          ],
+        },
+      ],
+    }).providers,
+  );
+  const { result } = renderHook(() => useQuickChat(app.services));
+  await waitFor(() => expect(result.current.configured).toBe(true));
+  vi.stubGlobal(
+    "createImageBitmap",
+    vi.fn().mockResolvedValue({ width: 1, height: 1, close() {} }),
+  );
+  const file = new File(["你好"], "notes.txt", { type: "text/plain" });
+  const image = new File([pngHeader], "screenshot.png", { type: "image/png" });
+  await act(async () => {
+    await result.current.onAddAttachments([image, file]);
+  });
+  await waitFor(() => expect(result.current.draftAttachments).toHaveLength(2));
+  expect(result.current.attachmentProblem).toContain("当前模型不支持图片");
+  act(() => result.current.onSend());
+  expect(app.requests).toHaveLength(0);
+
+  act(() => result.current.onModelChange("vision"));
+  act(() => result.current.onDraftChange("a".repeat(64 * 1024)));
+  expect(result.current.attachmentProblem).toContain("合计最多 64 KiB");
+  act(() => result.current.onDraftChange(""));
+  expect(result.current.attachmentProblem).toBeUndefined();
+
+  const pdf = new File(["%PDF-1"], "sample.pdf", { type: "application/pdf" });
+  await act(async () => {
+    await expect(result.current.onAddAttachments([pdf])).rejects.toThrow(
+      "仅支持直接发送普通的文本文件",
+    );
+  });
+  expect(result.current.error).toBe("");
+  expect(result.current.attaching).toBe(false);
+  expect(result.current.draftAttachments).toHaveLength(2);
+
+  act(() => result.current.onSend());
+  await waitFor(() => expect(result.current.draftAttachments).toHaveLength(0));
+  const request = app.requests[0];
+  expect(request.input.map((block) => block.content)).toMatchObject([
+    { case: "attachment", value: { name: "screenshot.png", kind: AgentAttachmentKind.IMAGE } },
+    { case: "attachment", value: { name: "notes.txt", kind: AgentAttachmentKind.FILE } },
+  ]);
+  const message = result.current.messages.find((item) => item.role === "user");
+  const imageInput = message?.input?.[0]?.content;
+  const imageId = imageInput?.case === "attachment" ? imageInput.value.attachmentId : "";
+  expect(imageId).toBeTruthy();
+  await expect(result.current.onReadAttachment?.(imageId)).resolves.toEqual(pngHeader);
+});
+
+function renderAttachmentComposer(app: ReturnType<typeof fixture>) {
+  function Chat() {
+    return (
+      <QuickChatPanel
+        {...useQuickChat(app.services)}
+        expanded
+        search={null}
+        onCollapse={() => {}}
+      />
+    );
+  }
+  render(<Chat />, { reactStrictMode: true });
+  return screen.getByRole<HTMLTextAreaElement>("textbox", { name: "快速对话输入" });
+}
+
+test("an upload spanning run completion leaves the draft ready for a new run", async () => {
+  const app = fixture();
+  const { result } = renderHook(() => useQuickChat(app.services));
+  await waitFor(() => expect(result.current.configured).toBe(true));
+  prompt(result, "first");
+  await waitFor(() => expect(result.current.generating).toBe(true));
+
+  act(() => result.current.onDraftChange("next"));
+  await act(async () => {
+    await result.current.onAddAttachments([new File(["next"], "next.txt")]);
+  });
+  const upload = app.holdAttachmentUpload();
+  act(() => result.current.onSend());
+  await upload.pending;
+  act(() => app.finish());
+  act(upload.release);
+
+  await waitFor(() => expect(result.current.error).toContain("本轮已结束"));
+  expect(result.current.queueRetryPending).toBe(false);
+  expect(result.current.draft).toBe("next");
+  expect(result.current.draftAttachments).toHaveLength(1);
+
+  act(() => result.current.onSend());
+  await waitFor(() => expect(app.requests).toHaveLength(2));
+  expect(app.requests[1].input.map(({ content }) => content)).toMatchObject([
+    { case: "text", value: "next" },
+    { case: "attachment", value: { name: "next.txt" } },
+  ]);
+  act(() => app.finish());
+});
+
+test.each(["running", "idle"])(
+  "a queue retry uses the original attachment when %s",
+  async (state) => {
+    const app = fixture();
+    const editor = renderAttachmentComposer(app);
+    fireEvent.change(editor, { target: { value: "first" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "发送消息" })).toBeEnabled());
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await waitFor(() => expect(app.requests).toHaveLength(1));
+    await waitFor(() => expect(editor).toHaveValue(""));
+
+    const file = new File(["original contents"], "notes.txt");
+    fireEvent.paste(editor, { clipboardData: { files: [file] } });
+    const remove = await screen.findByRole("button", { name: "移除附件 notes.txt" });
+    app.failNextQueueBeforeAcceptance();
+    fireEvent.keyDown(editor, { key: "Enter" });
+    const retry = await screen.findByRole("button", { name: "重试上一条消息" });
+    await waitFor(() => expect(retry).toBeEnabled());
+    fireEvent.click(remove);
+    expect(retry).toBeEnabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("排队结果尚未确认");
+    fireEvent.paste(editor, { clipboardData: { files: [file] } });
+    await screen.findByRole("button", { name: "移除附件 notes.txt" });
+
+    if (state === "idle") act(() => app.finish());
+    fireEvent.click(retry);
+    if (state === "idle") {
+      await waitFor(() => expect(app.requests).toHaveLength(2));
+      expect(app.requests[1].inputId).toBe(app.queueRequests[0].inputId);
+      expect(app.requests[1].input).toEqual(app.queueRequests[0].input);
+    } else {
+      await waitFor(() => expect(app.agent.session?.queuedInputs).toHaveLength(1));
+    }
+    expect(app.queueRequests).toHaveLength(2);
+    expect(app.queueRequests[1]).toEqual(app.queueRequests[0]);
+    await waitFor(() => expect(retry).toHaveAccessibleName("发送消息"));
+    expect(screen.getByRole("button", { name: "移除附件 notes.txt" })).toBeVisible();
+    act(() => app.finish());
+  },
+);
+
+test("adding an image while a submission is pending clears its already sent text", async () => {
+  const app = fixture("vision", visionProviders);
+  vi.stubGlobal(
+    "createImageBitmap",
+    vi.fn().mockResolvedValue({ width: 1, height: 1, close() {} }),
+  );
+  const { result } = renderHook(() => useQuickChat(app.services));
+  await waitFor(() => expect(result.current.configured).toBe(true));
+  act(() => result.current.onDraftChange("sent words"));
+  await act(async () => {
+    await result.current.onAddAttachments([new File(["sent"], "sent.txt")]);
+  });
+  const upload = app.holdAttachmentUpload();
+  act(() => result.current.onSend());
+  await upload.pending;
+  await act(async () => {
+    const image = new File([pngHeader], "next.png", { type: "image/png" });
+    await result.current.onAddAttachments([image], undefined, () => "sent words".length);
+  });
+  expect(result.current.draft).toBe("sent words[图 #1]");
+  act(upload.release);
+
+  await waitFor(() => expect(result.current.draft).toBe("[图 #1]"));
+  expect(result.current.draftAttachments.map(({ attachment }) => attachment.name)).toEqual([
+    "next.png",
+  ]);
+  expect(app.requests[0].input[0].content).toEqual({ case: "text", value: "sent words" });
+  act(() => app.finish());
+});
+
+test("pasting a literal image label keeps the actual chip and its outgoing position", async () => {
+  const app = fixture("vision", visionProviders);
+  vi.stubGlobal(
+    "createImageBitmap",
+    vi.fn().mockResolvedValue({ width: 1, height: 1, close() {} }),
+  );
+  const composer = renderAttachmentComposer(app);
+  fireEvent.change(composer, { target: { value: "前文后文" } });
+  composer.setSelectionRange(2, 2);
+  const file = new File([pngHeader], "shot.png", { type: "image/png" });
+  fireEvent.paste(composer, { clipboardData: { files: [file] } });
+  await screen.findByRole("button", { name: "移除附件 shot.png" });
+
+  const editor = screen.getByRole("textbox", { name: "快速对话输入" });
+  const chip = within(editor).getByText("[图 #1]");
+  const selection = document.getSelection();
+  selection?.collapse(chip.previousSibling, 0);
+  fireEvent(document, new Event("selectionchange"));
+  fireEvent.paste(editor, { clipboardData: { files: [], getData: () => "[图 #1] " } });
+  expect(chip.previousSibling?.textContent).toBe("[图 #1] 前文");
+
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(app.requests).toHaveLength(1));
+  expect(app.requests[0].input.map(({ content }) => content)).toMatchObject([
+    { case: "text", value: "[图 #1] 前文[图 #1]" },
+    { case: "attachment", value: { name: "shot.png" } },
+    { case: "text", value: "后文" },
+  ]);
+  act(() => app.finish());
+});
+
+test("an invalid pasted attachment shows a page toast outside the conversation", async () => {
+  const composer = renderAttachmentComposer(fixture());
+  fireEvent.change(composer, { target: { value: "未发送的草稿" } });
+  const pdf = new File(["%PDF-1"], "sample.pdf", { type: "application/pdf" });
+  fireEvent.paste(composer, { clipboardData: { files: [pdf] } });
+
+  const toast = await screen.findByRole("alert");
+  expect(toast).toHaveTextContent(/^仅支持直接发送普通的文本文件$/u);
+  expect(toast.parentElement).toBe(document.body);
+  expect(screen.getByRole("region", { name: "对话消息" })).not.toContainElement(toast);
+  expect(composer).toHaveValue("未发送的草稿");
+});
+
+test.each([
+  { entry: "paste", typedDuringDecoding: "" },
+  { entry: "picker", typedDuringDecoding: "" },
+  { entry: "paste", typedDuringDecoding: "处理中" },
+  { entry: "picker", typedDuringDecoding: "处理中" },
+])(
+  "adding an image through $entry keeps the caret (typed during decoding: '$typedDuringDecoding')",
+  async ({ entry, typedDuringDecoding }) => {
+    let finishDecoding!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finishDecoding = resolve;
+    });
+    const decodeImage = vi.fn(async () => {
+      await pending;
+      return { width: 1, height: 1, close() {} };
+    });
+    vi.stubGlobal("createImageBitmap", decodeImage);
+
+    const composer = renderAttachmentComposer(fixture("vision", visionProviders));
+    fireEvent.change(composer, { target: { value: "前文后文" } });
+    composer.setSelectionRange(2, 2);
+    const image = new File([pngHeader], "capture.png", { type: "image/png" });
+    if (entry === "paste") {
+      fireEvent.paste(composer, { clipboardData: { files: [image] } });
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "添加附件" }));
+      fireEvent.click(screen.getByRole("button", { name: "图片" }));
+      fireEvent.change(screen.getByLabelText("选择图片"), { target: { files: [image] } });
+    }
+
+    await waitFor(() => expect(decodeImage).toHaveBeenCalledOnce());
+    if (typedDuringDecoding) {
+      fireEvent.change(composer, { target: { value: `前文${typedDuringDecoding}后文` } });
+      const cursor = 2 + typedDuringDecoding.length;
+      composer.setSelectionRange(cursor, cursor);
+    }
+    finishDecoding();
+    await waitFor(() => expect(screen.getByText("[图 #1]")).toBeInTheDocument());
+
+    const editor = screen.getByRole("textbox", { name: "快速对话输入" });
+    expect(editor).toHaveFocus();
+    fireEvent.paste(editor, { clipboardData: { files: [], getData: () => "继续" } });
+    expect(editor).toHaveTextContent(`前文[图 #1]${typedDuringDecoding}继续后文`);
+  },
+);
+
+test("pasting a large image compresses it and sends it at the reference position", async () => {
+  const app = fixture("vision", visionProviders);
+  const source = new Blob([pngHeader, new Uint8Array(4 * 1024 * 1024)], { type: "image/png" });
+  const webp = new TextEncoder().encode("RIFFxxxxWEBP");
+  const close = vi.fn();
+  const drawImage = vi.fn();
+  const encode = vi
+    .fn()
+    .mockResolvedValueOnce(source)
+    .mockResolvedValueOnce(new Blob([webp], { type: "image/webp" }));
+  const canvas = vi.fn(
+    class {
+      convertToBlob = encode;
+      getContext() {
+        return { drawImage };
+      }
+    },
+  );
+  vi.stubGlobal(
+    "createImageBitmap",
+    vi.fn().mockResolvedValue({ width: 4000, height: 4000, close }),
+  );
+  vi.stubGlobal("OffscreenCanvas", canvas);
+
+  const composer = renderAttachmentComposer(app);
+  fireEvent.change(composer, { target: { value: "前文后文" } });
+  composer.setSelectionRange(2, 2);
+  const image = new File([source], "capture.png", { type: "image/png" });
+  fireEvent.paste(composer, { clipboardData: { files: [image] } });
+
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "快速对话输入" })).toHaveTextContent(
+      "前文[图 #1]后文",
+    ),
+  );
+  const editor = screen.getByRole("textbox", { name: "快速对话输入" });
+  const chip = within(editor).getByText("[图 #1]");
+  expect(chip).toHaveAttribute("contenteditable", "false");
+  expect(chip).toHaveClass("quick-chat-image-reference");
+  expect(screen.getByText("[图 #1] capture.png")).toBeInTheDocument();
+  expect(canvas).toHaveBeenCalledWith(1600, 1600);
+  expect(encode).toHaveBeenNthCalledWith(1, { type: "image/png", quality: 0.85 });
+  expect(encode).toHaveBeenNthCalledWith(2, { type: "image/webp", quality: 0.85 });
+  expect(close).toHaveBeenCalledOnce();
+
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(app.requests).toHaveLength(1));
+  const input = app.requests[0].input.map((item) => item.content);
+  expect(input).toMatchObject([
+    { case: "text", value: "前文[图 #1]" },
+    { case: "attachment", value: { mimeType: "image/webp", sizeBytes: webp.byteLength } },
+    { case: "text", value: "后文" },
+  ]);
+
+  const history = await screen.findByRole("article", { name: "用户消息" });
+  const blocks = Array.from(history.firstElementChild?.children ?? []);
+  expect(blocks[0]).toHaveTextContent("前文[图 #1]");
+  expect(within(blocks[0] as HTMLElement).getByText("[图 #1]")).toHaveClass(
+    "quick-chat-image-reference",
+  );
+  expect(blocks[1]).toHaveTextContent("capture.png");
+  expect(blocks[2]).toHaveTextContent("后文");
+});
+
+test.each(["Backspace", "Delete"])(
+  "%s removes a whole image chip and its attachment",
+  async (key) => {
+    const app = fixture("vision", visionProviders);
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn().mockResolvedValue({ width: 1, height: 1, close() {} }),
+    );
+    const composer = renderAttachmentComposer(app);
+    fireEvent.change(composer, { target: { value: "前文后文" } });
+    composer.setSelectionRange(2, 2);
+    const image = new File([pngHeader], "capture.png", { type: "image/png" });
+    fireEvent.paste(composer, { clipboardData: { files: [image] } });
+
+    await waitFor(() => {
+      expect(screen.getByRole("textbox", { name: "快速对话输入" })).toHaveTextContent(
+        "前文[图 #1]后文",
+      );
+    });
+    const editor = screen.getByRole("textbox", { name: "快速对话输入" });
+    const chip = within(editor).getByText("[图 #1]");
+    const caret = document.createRange();
+    if (key === "Backspace") caret.setStartAfter(chip);
+    else caret.setStartBefore(chip);
+    caret.collapse(true);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(caret);
+    fireEvent(document, new Event("selectionchange"));
+
+    fireEvent.keyDown(editor, { key });
+    const restored = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "快速对话输入",
+    });
+    expect(restored).toHaveValue("前文后文");
+    expect(restored).toHaveFocus();
+    expect(screen.queryByRole("group", { name: "待发送附件" })).toBeNull();
+    await waitFor(() => expect(restored.selectionStart).toBe(2));
+  },
+);
+
+test("typing during image preparation and editing queued text preserve the image reference", async () => {
+  const app = fixture("vision", visionProviders);
+  vi.stubGlobal(
+    "createImageBitmap",
+    vi.fn().mockResolvedValue({ width: 1, height: 1, close() {} }),
+  );
+  const { result } = renderHook(() => useQuickChat(app.services));
+  await waitFor(() => expect(result.current.configured).toBe(true));
+  prompt(result, "first");
+  await waitFor(() => expect(app.requests).toHaveLength(1));
+
+  act(() => result.current.onDraftChange("前文"));
+  const image = new File([pngHeader], "capture.png", { type: "image/png" });
+  await act(async () => {
+    const adding = result.current.onAddAttachments([image], undefined, () => 2);
+    result.current.onDraftChange("前文后文");
+    await adding;
+  });
+  expect(result.current.draft).toBe("前文[图 #1]后文");
+
+  const second = new File([pngHeader], "second.png", { type: "image/png" });
+  await act(async () => {
+    await result.current.onAddAttachments([second], "image", () => 0);
+  });
+  act(() => result.current.onSend());
+  await waitFor(() => {
+    expect(result.current.queuedInputs[0]?.text).toBe("[图 #2]前文[图 #1]后文");
+  });
+  await act(async () => {
+    const id = result.current.queuedInputs[0].id;
+    expect(await result.current.onEditQueuedInput(id, "更新[图 #1]\n[图 #2]后文")).toBe(true);
+  });
+  expect(app.agent.session?.queuedInputs[0].input.map((item) => item.content)).toMatchObject([
+    { case: "text", value: "更新[图 #1]" },
+    { case: "attachment", value: { name: "capture.png" } },
+    { case: "text", value: "\n[图 #2]" },
+    { case: "attachment", value: { name: "second.png" } },
+    { case: "text", value: "后文" },
+  ]);
+  expect(result.current.queuedInputs[0].text).toBe("更新[图 #1]\n[图 #2]后文");
+});
 
 test("message copy and links use typed System calls and propagate host failures", async () => {
   const app = fixture();

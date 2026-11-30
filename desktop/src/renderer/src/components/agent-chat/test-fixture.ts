@@ -1,4 +1,5 @@
 import { clone, create } from "@bufbuild/protobuf";
+import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import {
   type AcknowledgeInteractionRequest,
   AcknowledgeInteractionResponseSchema,
@@ -23,8 +24,10 @@ import {
   ListSessionsResponseSchema,
   QueuedInputMode,
   QueuedInputSchema,
+  type QueueInputRequest,
   QueueInputResponseSchema,
   QueueMutationResponseSchema,
+  ReadAttachmentResponseSchema,
   ReadSessionResponseSchema,
   RegenerateTitleResponseSchema,
   type RespondInteractionRequest,
@@ -36,6 +39,7 @@ import {
   SetSessionTitleResponseSchema,
   type StartRunRequest,
   StartRunResponseSchema,
+  type StoreAttachmentRequest,
 } from "proto-desktop-ts";
 import {
   bindHandlers,
@@ -61,6 +65,8 @@ export function agentFixture(host = new GatewayHost(), history: Partial<HistoryH
   let disconnected = 0;
   let lostResponse = false;
   let lostQueueResponse = false;
+  let failQueueBeforeAcceptance = false;
+  let attachmentUpload: { started: () => void; released: Promise<void> } | undefined;
   let steerGate: Promise<void> | undefined;
   let releaseSteer: (() => void) | undefined;
   let failBeforeAcceptance = false;
@@ -68,6 +74,8 @@ export function agentFixture(host = new GatewayHost(), history: Partial<HistoryH
   let failConfig = false;
   const disconnectors = new Set<() => void>();
   const requests: StartRunRequest[] = [];
+  const queueRequests: QueueInputRequest[] = [];
+  const attachments = new Map<string, StoreAttachmentRequest>();
   const titleRequests: string[] = [];
   const interactionRequests: RespondInteractionRequest[] = [];
   const receipts: AcknowledgeInteractionRequest[] = [];
@@ -128,6 +136,25 @@ export function agentFixture(host = new GatewayHost(), history: Partial<HistoryH
   }
   const owner = host.registerOwner("agent-fixture", [
     ...bindHandlers(Agent, {
+      async storeAttachment(request) {
+        const upload = attachmentUpload;
+        attachmentUpload = undefined;
+        if (upload) {
+          upload.started();
+          await upload.released;
+        }
+        if (!request.attachment) throw new Error("Missing attachment");
+        attachments.set(`${request.sessionId}/${request.attachment.attachmentId}`, request);
+        return create(EmptySchema);
+      },
+      readAttachment(request) {
+        const found = attachments.get(`${request.sessionId}/${request.attachmentId}`);
+        if (!found) throw new GatewayFailure({ code: "NOT_FOUND", message: "attachment missing" });
+        return create(ReadAttachmentResponseSchema, {
+          attachment: found.attachment,
+          data: found.data,
+        });
+      },
       acknowledgeInteraction(request) {
         receipts.push(request);
         return create(AcknowledgeInteractionResponseSchema);
@@ -425,10 +452,21 @@ export function agentFixture(host = new GatewayHost(), history: Partial<HistoryH
         return create(InterruptRunResponseSchema, { found: true, cancellationRequested: true });
       },
       queueInput(request) {
+        queueRequests.push(request);
+        if (failQueueBeforeAcceptance) {
+          failQueueBeforeAcceptance = false;
+          throw new GatewayFailure({ code: "TIMEOUT", message: "not accepted" });
+        }
         const target = sessions.get(request.sessionId);
         if (!target) throw new GatewayFailure({ code: "NOT_FOUND", message: "session" });
         let input = target.queuedInputs.find((entry) => entry.inputId === request.inputId);
         if (!input) {
+          if (target.status !== AgentSessionStatus.RUNNING) {
+            throw new GatewayFailure({
+              code: "CONFLICT",
+              message: "conflict: session is not running",
+            });
+          }
           input = create(QueuedInputSchema, {
             inputId: request.inputId,
             input: request.input,
@@ -734,6 +772,22 @@ export function agentFixture(host = new GatewayHost(), history: Partial<HistoryH
     },
     host,
     requests,
+    queueRequests,
+    holdAttachmentUpload() {
+      let started!: () => void;
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      attachmentUpload = { started, released };
+      return { pending, release };
+    },
+    failNextQueueBeforeAcceptance() {
+      failQueueBeforeAcceptance = true;
+    },
     sessions,
     titleRequests,
     setAuxiliaryAvailable(available: boolean) {

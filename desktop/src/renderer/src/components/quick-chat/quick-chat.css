@@ -37,6 +37,18 @@
   -webkit-app-region: no-drag;
 }
 
+.quick-chat-image-reference {
+  display: inline-block;
+  margin-inline: 2px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-bg);
+  color: var(--color-primary-text);
+  font-size: 0.86em;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
 .quick-chat-config-chip {
   border: 0;
   background: transparent;

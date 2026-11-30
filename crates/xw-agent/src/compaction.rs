@@ -38,7 +38,7 @@ pub(crate) fn public_error(message: &str) -> Option<domain::SafeError> {
 }
 
 pub(crate) fn needs_preflight(session: &Session, budget: &ContextBudget) -> bool {
-    budget.projected > budget.hard_limit || (budget.should_compact() && has_history(session))
+    budget.exceeds_input() || (budget.should_compact() && has_history(session))
 }
 
 fn has_history(session: &Session) -> bool {

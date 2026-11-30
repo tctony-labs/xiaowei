@@ -46,8 +46,7 @@ impl AgentService {
         })?;
         let catalog =
             Arc::new(crate::catalog::SessionCatalog::open(&root.join("sessions.sqlite")).await?);
-        let mut service = Self::new(host);
-        service.rollout = Some(xw_agent_rollout::RolloutStore::new(root));
+        let mut service = Self::with_storage(host, Some(root));
         service.index = Some(Arc::new(IndexAccess {
             storage: catalog,
             gate: tokio::sync::Mutex::new(()),
@@ -91,6 +90,8 @@ impl AgentService {
         crate::recovery::settle_with_tools(&mut journal, None, now_ms()?, &tools)
             .map_err(crate::persistence::storage_error)?;
         let mut session = crate::persistence::restore(journal)?;
+        self.attachments
+            .migrate_legacy(id, &session.referenced_attachments)?;
         crate::tool_registry::bind(&mut session, &tools)?;
         session.indexed = true;
         session.view.title = stored.title.clone();

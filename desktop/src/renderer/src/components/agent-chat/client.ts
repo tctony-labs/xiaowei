@@ -20,6 +20,7 @@ import {
   ObserveInteractionsRequestSchema,
   QueuedInputActionRequestSchema,
   QueueInputRequestSchema,
+  ReadAttachmentRequestSchema,
   ReadItemContentRequestSchema,
   ReadRunItemsRequestSchema,
   ReadSessionRequestSchema,
@@ -31,15 +32,52 @@ import {
   SetSessionConfigRequestSchema,
   SetSessionTitleRequestSchema,
   StartRunRequestSchema,
+  StoreAttachmentRequestSchema,
   SubscribeSessionRequestSchema,
 } from "proto-desktop-ts";
 import { GatewayFailure } from "xiaowei-gateway";
 import type { Services } from "../../services";
 import { applyAgentEvent, chatMessages, mergeItems } from "./agent-events";
+import {
+  attachmentLimitError,
+  type DraftAttachment,
+  draftAttachmentsWithout,
+  imageReferenceRanges,
+  inputAttachments,
+  insertImageReferences,
+  messageInput,
+  readDraftAttachments,
+} from "./attachments";
 import { agentIdentity } from "./identity";
 import type { InteractionForm } from "./message-blocks";
 
 type Observer = () => void;
+type Draft = { text: string; attachments: DraftAttachment[]; textRevision: number };
+type PendingInput = Draft & { inputId: string };
+const emptyDraft: Draft = { text: "", attachments: [], textRevision: 0 };
+
+function plainDraftText({ text, attachments }: Draft) {
+  let plain = "";
+  let start = 0;
+  for (const range of imageReferenceRanges(text, attachments)) {
+    plain += text.slice(start, range.start);
+    start = range.end;
+  }
+  return plain + text.slice(start);
+}
+
+function inputError(error: unknown, fallback: string) {
+  if (
+    error instanceof GatewayFailure &&
+    (error.detail.message.startsWith("会话记录") ||
+      (error.detail.code === "INVALID_ARGUMENT" &&
+        !error.detail.message.startsWith("invalid argument:")))
+  ) {
+    return error.detail.message;
+  }
+  return fallback;
+}
+
 const clients = new WeakMap<Services, AgentChatClient>();
 export function agentChatClient(services: Services) {
   let client = clients.get(services);
@@ -74,21 +112,19 @@ export class AgentChatClient {
   queueChanging = false;
   private pendingSteerId?: string;
   private interruptAfterSteer = false;
-  private uncertainQueue = new Map<string, { inputId: string; text: string }>();
+  private uncertainQueue = new Map<string, PendingInput>();
   private changing?: Promise<void>;
   private listing?: Promise<void>;
-  private drafts = new Map<string, string>();
-  private feedback = new Map<
-    string,
-    { pending?: { inputId: string; text: string }; error: string }
-  >();
+  private drafts = new Map<string, Draft>();
+  private feedback = new Map<string, { pending?: PendingInput; error: string }>();
+  attaching = false;
   sessions: AgentSessionSummary[] = [];
   sessionsLoading = false;
   sessionsContinuation = "";
   historyLoading = false;
   historyError = "";
   readonly itemPages = new Map<string, { loading: boolean; error: string }>();
-  private pending?: { inputId: string; text: string };
+  private pending?: PendingInput;
   private acceptedRun?: { sessionId: string; runId: string };
   private terminalWaiters = new Set<Observer>();
   private titleGeneration = 0;
@@ -128,7 +164,12 @@ export class AgentChatClient {
   get messages() {
     const messages = chatMessages(this.session);
     if (this.pending && !this.session?.runs.some((run) => run.inputId === this.pending?.inputId)) {
-      messages.push({ id: this.pending.inputId, role: "user", text: this.pending.text });
+      messages.push({
+        id: this.pending.inputId,
+        role: "user",
+        text: this.pending.text,
+        input: messageInput(this.pending.text, this.pending.attachments),
+      });
       messages.push({
         id: `pending-${this.pending.inputId}`,
         role: "assistant",
@@ -432,16 +473,136 @@ export class AgentChatClient {
   }
 
   get draft() {
-    return this.drafts.get(this.session?.sessionId ?? "") ?? "";
+    return this.draftSnapshot.text;
   }
 
-  setDraft(text: string, sessionId = this.session?.sessionId ?? "") {
-    this.drafts.set(sessionId, text);
+  get draftSnapshot() {
+    return this.drafts.get(this.session?.sessionId ?? "") ?? emptyDraft;
+  }
+
+  setDraft(
+    text: string,
+    sessionId = this.session?.sessionId ?? "",
+    offsets?: ReadonlyMap<string, number>,
+  ) {
+    const draft = this.drafts.get(sessionId) ?? emptyDraft;
+    const next = { ...draft, text };
+    if (offsets) {
+      next.attachments = draft.attachments.flatMap((item) => {
+        if (!item.reference) return [item];
+        const referenceOffset = offsets.get(item.attachment.attachmentId);
+        return referenceOffset === undefined ? [] : [{ ...item, referenceOffset }];
+      });
+    }
+    if (plainDraftText(draft) !== plainDraftText(next)) next.textRevision += 1;
+    this.drafts.set(sessionId, next);
     this.notify();
   }
 
   draftFor(sessionId: string) {
-    return this.drafts.get(sessionId) ?? "";
+    return this.drafts.get(sessionId)?.text ?? "";
+  }
+
+  get draftAttachments() {
+    return this.draftSnapshot.attachments;
+  }
+
+  async addAttachments(
+    files: File[],
+    source?: "image" | "file",
+    readCursor?: () => number | undefined,
+  ) {
+    if (this.attaching) return;
+    const sessionId = this.session?.sessionId ?? "";
+    const draft = this.drafts.get(sessionId) ?? emptyDraft;
+    const cursor = readCursor?.();
+    this.attaching = true;
+    this.notify();
+    try {
+      const prepared = await readDraftAttachments(files, draft.attachments, draft.text, source);
+      if ((this.session?.sessionId ?? "") !== sessionId) return;
+      const current = this.drafts.get(sessionId) ?? emptyDraft;
+      const added = prepared.slice(draft.attachments.length);
+      let position = cursor;
+      if (position !== undefined && !current.text.startsWith(draft.text.slice(0, position))) {
+        const suffix = draft.text.slice(position);
+        position = current.text.endsWith(suffix)
+          ? current.text.length - suffix.length
+          : current.text.length;
+      }
+      const insertion =
+        position === undefined
+          ? undefined
+          : insertImageReferences(current.text, position, current.attachments, added);
+      const text = insertion?.text ?? current.text;
+      const attachments = insertion?.attachments ?? [...current.attachments, ...added];
+      const error = attachmentLimitError(
+        text,
+        attachments.map((item) => item.attachment),
+      );
+      if (error) throw new Error(error);
+
+      let cursorUpdate: { previousText: string; text: string; cursor: number } | undefined;
+      if (insertion && position !== undefined && text !== current.text) {
+        // The editor still holds the pre-insertion selection until we notify its observers.
+        const latestCursor = readCursor?.() ?? position;
+        const insertedLength = insertion.cursor - position;
+        cursorUpdate = {
+          previousText: current.text,
+          text,
+          cursor: latestCursor < position ? latestCursor : latestCursor + insertedLength,
+        };
+      }
+
+      this.drafts.set(sessionId, { ...current, text, attachments });
+      return cursorUpdate;
+    } finally {
+      this.attaching = false;
+      this.notify();
+    }
+  }
+
+  removeAttachment(id: string) {
+    const sessionId = this.session?.sessionId ?? "";
+    const draft = this.drafts.get(sessionId) ?? emptyDraft;
+    const next = draftAttachmentsWithout(draft.text, draft.attachments, new Set([id]));
+    this.drafts.set(sessionId, { ...draft, ...next });
+    if (!this.hasUncertainQueueInput) this.error = "";
+    this.notify();
+  }
+
+  clearSubmittedDraft(sessionId: string, submitted: Draft) {
+    const draft = this.drafts.get(sessionId) ?? emptyDraft;
+    const ids = new Set(submitted.attachments.map(({ attachment }) => attachment.attachmentId));
+    const next = draftAttachmentsWithout(
+      draft.text,
+      draft.attachments,
+      ids,
+      draft.textRevision !== submitted.textRevision,
+    );
+    this.drafts.set(sessionId, { ...draft, ...next });
+    this.notify();
+  }
+
+  async loadAttachment(sessionId: string, attachmentId: string) {
+    if (this.session?.sessionId === sessionId) {
+      const pending = this.pending?.attachments.find(
+        (item) => item.attachment.attachmentId === attachmentId,
+      );
+      if (pending) return pending.data;
+    }
+    const { data } = await this.services
+      .getAgent()
+      .readAttachment(create(ReadAttachmentRequestSchema, { sessionId, attachmentId }));
+    return data;
+  }
+
+  private async storeAttachments(sessionId: string, attachments: DraftAttachment[]) {
+    for (const { attachment, data } of attachments) {
+      await this.services
+        .getAgent()
+        .storeAttachment(create(StoreAttachmentRequestSchema, { sessionId, attachment, data }));
+    }
   }
 
   sessionTitle(session: AgentSessionSummary) {
@@ -451,6 +612,7 @@ export class AgentChatClient {
   private forgetSession(sessionId: string) {
     this.sessions = this.sessions.filter((session) => session.sessionId !== sessionId);
     this.feedback.delete(sessionId);
+    this.uncertainQueue.delete(sessionId);
     this.drafts.delete(sessionId);
   }
 
@@ -694,57 +856,81 @@ export class AgentChatClient {
     );
   }
 
-  async queueInput(text: string): Promise<string> {
+  async queueInput(text: string, attachments: DraftAttachment[] = []): Promise<string> {
     const sessionId = this.session?.sessionId;
     if (!sessionId || this.queueChanging) throw new Error("Queue unavailable");
     const previous = this.uncertainQueue.get(sessionId);
-    if (previous && previous.text !== text) {
-      this.error = "上一条消息的发送结果尚未确认，请先重试原消息。";
-      this.notify();
-      throw new Error("Uncertain queue input");
-    }
     if (previous && this.hasAcceptedInput(previous.inputId)) {
-      this.uncertainQueue.delete(sessionId);
-      this.error = "";
-      this.notify();
-      return sessionId;
+      return this.confirmQueuedInput(sessionId, previous);
     }
-    if (!this.activeRunId) {
-      this.error = "排队结果尚未确认，请等待会话同步。";
+    if (!previous && !this.activeRunId) {
+      this.error = "本轮已结束，请重新发送。";
       this.notify();
       throw new Error("Queue unavailable");
     }
-    const pending = previous ?? { inputId: agentIdentity(), text };
+    const pending = previous ?? {
+      inputId: agentIdentity(),
+      text,
+      attachments,
+      textRevision: this.draftSnapshot.textRevision,
+    };
     this.uncertainQueue.set(sessionId, pending);
     this.queueChanging = true;
     this.error = "";
     this.notify();
+    let submitted = false;
     try {
+      await this.storeAttachments(sessionId, pending.attachments);
+      submitted = true;
       await this.services.getAgent().queueInput(
         create(QueueInputRequestSchema, {
           sessionId,
           inputId: pending.inputId,
-          input: [{ content: { case: "text", value: text } }],
+          input: messageInput(pending.text, pending.attachments),
         }),
       );
-      this.uncertainQueue.delete(sessionId);
-      return sessionId;
+      return this.confirmQueuedInput(sessionId, pending);
     } catch (error) {
+      if (!submitted) {
+        if (!previous) this.uncertainQueue.delete(sessionId);
+        this.error = inputError(error, "添加附件失败，请重试。");
+        throw error;
+      }
+      const detail = error instanceof GatewayFailure ? error.detail : undefined;
+      const conflict =
+        detail?.code === "CONFLICT" ? detail.message.replace(/^conflict: /u, "") : "";
+      if (conflict === "input already consumed") {
+        return this.confirmQueuedInput(sessionId, pending);
+      }
+      if (conflict === "session is not running") {
+        this.uncertainQueue.delete(sessionId);
+        if (this.session?.sessionId === sessionId && this.activeRunId) {
+          this.disconnect();
+          await this.connect(false, sessionId).catch(() => {});
+        }
+        const session = this.session;
+        if (previous && session?.sessionId === sessionId && session.config && !this.busy) {
+          const sent = await this.send(
+            pending.text,
+            session.config,
+            pending.attachments,
+            pending.inputId,
+          );
+          return this.confirmQueuedInput(sent, pending);
+        }
+        this.error = "本轮已结束，请重新发送。";
+        throw error;
+      }
       if (this.session?.sessionId === sessionId) {
         this.disconnect();
         await this.connect(false, sessionId).catch(() => {});
-        if (this.hasAcceptedInput(pending.inputId)) {
-          this.uncertainQueue.delete(sessionId);
-          this.error = "";
-          return sessionId;
+        if (this.session?.sessionId === sessionId && this.hasAcceptedInput(pending.inputId)) {
+          return this.confirmQueuedInput(sessionId, pending);
         }
       }
-      if (
-        error instanceof GatewayFailure &&
-        ["INVALID_ARGUMENT", "NOT_FOUND", "RESOURCE_EXHAUSTED"].includes(error.detail.code)
-      ) {
+      if (detail && ["INVALID_ARGUMENT", "NOT_FOUND", "RESOURCE_EXHAUSTED"].includes(detail.code)) {
         this.uncertainQueue.delete(sessionId);
-        this.error = "排队失败，请重试。";
+        this.error = inputError(error, "排队失败，请重试。");
       } else {
         this.error = "排队结果尚未确认，请重试原消息。";
       }
@@ -753,6 +939,13 @@ export class AgentChatClient {
       this.queueChanging = false;
       this.notify();
     }
+  }
+
+  private confirmQueuedInput(sessionId: string, pending: PendingInput) {
+    this.uncertainQueue.delete(sessionId);
+    this.error = "";
+    this.clearSubmittedDraft(sessionId, pending);
+    return sessionId;
   }
 
   async steerQueuedInput(id: string) {
@@ -806,11 +999,21 @@ export class AgentChatClient {
     try {
       const agent = this.services.getAgent();
       if (action === "edit") {
+        const queued = this.session?.queuedInputs.find((input) => input.inputId === id);
+        const attachments = inputAttachments(queued?.input ?? []);
+        const limit = attachmentLimitError(
+          text ?? "",
+          attachments.map((item) => item.attachment),
+        );
+        if (limit) {
+          this.error = limit;
+          return false;
+        }
         await agent.editQueuedInput(
           create(EditQueuedInputRequestSchema, {
             sessionId,
             inputId: id,
-            input: [{ content: { case: "text", value: text ?? "" } }],
+            input: messageInput(text ?? "", attachments),
           }),
         );
       } else {
@@ -843,10 +1046,14 @@ export class AgentChatClient {
     }
   }
 
-  async send(text: string, config: AgentModelConfig) {
+  async send(
+    text: string,
+    config: AgentModelConfig,
+    attachments: DraftAttachment[] = [],
+    inputId = agentIdentity(),
+  ) {
     if (this.busy || this.configuring) throw new Error("Conversation busy");
-    const inputId = agentIdentity();
-    this.pending = { inputId, text };
+    this.pending = { inputId, text, attachments, textRevision: this.draftSnapshot.textRevision };
     this.error = "";
     let sentSessionId = "";
     let accepted = false;
@@ -860,20 +1067,21 @@ export class AgentChatClient {
           );
         if (!created.session) throw new Error("Missing created session");
         this.session = created.session;
-        this.drafts.set(created.session.sessionId, this.drafts.get("") ?? "");
+        this.drafts.set(created.session.sessionId, this.drafts.get("") ?? emptyDraft);
         this.drafts.delete("");
       }
       await this.connect();
       const sessionId = this.session?.sessionId;
       if (!sessionId) throw new Error("Session unavailable");
       sentSessionId = sessionId;
+      await this.storeAttachments(sessionId, attachments);
       try {
         uncertain = true;
         const response = await this.services.getAgent().startRun(
           create(StartRunRequestSchema, {
             sessionId,
             inputId,
-            input: [{ content: { case: "text", value: text } }],
+            input: messageInput(text, attachments),
           }),
         );
         if (!response.run) throw new Error("Missing accepted run");
@@ -915,9 +1123,7 @@ export class AgentChatClient {
       this.error =
         error instanceof Error && error.message.startsWith("发送结果")
           ? error.message
-          : error instanceof GatewayFailure && error.detail.message.startsWith("会话记录")
-            ? error.detail.message
-            : "发送失败，请检查模型配置或会话连接。";
+          : inputError(error, "发送失败，请检查模型配置或会话连接。");
       throw error;
     } finally {
       if (!accepted && !uncertain) this.pending = undefined;

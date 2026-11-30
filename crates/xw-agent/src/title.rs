@@ -131,7 +131,8 @@ pub(crate) fn schedule_title(
         .get_mut(&id)
         .filter(|s| !s.deleted())
         .ok_or(AgentError::NotFound("session"))?;
-    let generation: Arc<dyn LlmGeneration> = Arc::new(crate::host::HostGeneration(host.clone()));
+    let generation: Arc<dyn LlmGeneration> =
+        Arc::new(crate::host::HostGeneration(host.clone(), None));
     session.available()?;
     let mut recent = session
         .title_run_indices()

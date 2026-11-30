@@ -24,8 +24,8 @@ pub use format::{
 };
 
 pub use ids::{
-    BlockId, ClientRequestId, EntryId, GenId, IdError, InputId, InteractionId, MessageId,
-    MetadataRevision, RunId, Sequence, SessionId, ToolId, TurnId,
+    AttachmentId, BlockId, ClientRequestId, EntryId, GenId, IdError, InputId, InteractionId,
+    MessageId, MetadataRevision, RunId, Sequence, SessionId, ToolId, TurnId,
 };
 
 pub use interaction::{
@@ -34,8 +34,9 @@ pub use interaction::{
 };
 
 pub use message::{
-    AgentMessage, AssistantMessage, ContentBlock, FinishReason, TokenUsage, ToolResultMessage,
-    UsageCost, UserMessage,
+    AgentMessage, AssistantMessage, Attachment, AttachmentKind, ContentBlock, FinishReason,
+    MAX_CONTEXT_IMAGE_BYTES, MAX_INPUT_TEXT_BYTES, TokenUsage, ToolResultMessage, UsageCost,
+    UserMessage,
 };
 
 pub use system_context::{

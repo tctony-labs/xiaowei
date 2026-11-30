@@ -1,5 +1,16 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import type { AgentUserInput } from "proto-desktop-ts";
+import {
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { AgentAttachmentPreview } from "../agent-chat/AgentAttachmentPreview";
 import { AgentMessage } from "../agent-chat/AgentMessage";
+import { type DraftAttachment, imageReferenceRanges } from "../agent-chat/attachments";
 import type {
   AgentGenerationState,
   AgentMessageBlock,
@@ -7,7 +18,9 @@ import type {
   LoadAgentItem,
 } from "../agent-chat/message-blocks";
 import { hasOpenModal } from "../modal-state";
+import { QuickChatAttachmentMenu } from "./QuickChatAttachmentMenu";
 import { type ComposerControlsProps, QuickChatComposerControls } from "./QuickChatComposerControls";
+import { QuickChatImageInput, type QuickChatImageInputHandle } from "./QuickChatImageInput";
 import { QuickChatQueue, type QuickChatQueuedInput } from "./QuickChatQueue";
 import QuickChatTitleBar, {
   type QuickChatSessionItem,
@@ -21,6 +34,7 @@ export interface QuickChatMessage {
   role: "user" | "assistant";
   // User input only; assistant responses retain their ordered blocks.
   text?: string;
+  input?: AgentUserInput[];
   blocks?: AgentMessageBlock[];
   generation?: AgentGenerationState;
   finalResponseBlockIds?: string[];
@@ -65,13 +79,23 @@ export interface QuickChatPanelProps extends ComposerControlsProps {
   onRegenerateTitle?: () => Promise<void>;
   onOpenTitleModelSettings?: () => void;
   draft: string;
+  draftAttachments?: DraftAttachment[];
+  attaching?: boolean;
+  attachmentProblem?: string;
   configured: boolean;
   generating: boolean;
   loading?: boolean;
   error?: string;
   modelHint?: string;
   emptyState?: ReactNode;
-  onDraftChange: (value: string) => void;
+  onDraftChange: (value: string, imageOffsets?: ReadonlyMap<string, number>) => void;
+  onAddAttachments?: (
+    files: File[],
+    source?: "image" | "file",
+    readCursor?: () => number | undefined,
+  ) => Promise<{ previousText: string; text: string; cursor: number } | undefined>;
+  onRemoveAttachment?: (id: string) => void;
+  onReadAttachment?: (attachmentId: string) => Promise<Uint8Array>;
   onSend: () => void;
   onStop: () => void;
   continueRunId?: string;
@@ -82,6 +106,7 @@ export interface QuickChatPanelProps extends ComposerControlsProps {
   questionReply?: { submitting: boolean; canSubmit: boolean };
   queueBlocked?: boolean;
   queuePending?: boolean;
+  queueRetryPending?: boolean;
   queuedInputs?: QuickChatQueuedInput[];
   onSteerQueuedInput?: (id: string) => void;
   onInterruptQueuedInput?: (id: string) => void;
@@ -94,8 +119,10 @@ export function QuickChatPanel(props: QuickChatPanelProps) {
   const titleBar = useRef<QuickChatTitleBarHandle>(null);
   const { onLoadOlderRuns, onLoadRunItems, onLoadItemContent } = props;
   const composer = useRef<HTMLTextAreaElement>(null);
+  const imageComposer = useRef<QuickChatImageInputHandle>(null);
   const composing = useRef(false);
   const scroll = useRef<HTMLElement>(null);
+  const messageList = useRef<HTMLDivElement>(null);
   const followOutput = useRef(true);
   const scrollPosition = useRef(0);
   const sessionScroll = useRef(new Map<string, { position: number; follow: boolean }>());
@@ -105,33 +132,69 @@ export function QuickChatPanel(props: QuickChatPanelProps) {
     id: string;
     offset: number;
   }>();
-  const [composerHeight, setComposerHeight] = useState(65);
+  const [textareaHeight, setTextareaHeight] = useState(21);
+  const [cursorRequest, setCursorRequest] = useState<{
+    previousText: string;
+    text: string;
+    cursor: number;
+    sessionId: QuickChatPanelProps["sessionId"];
+  }>();
+  const draftAttachments = props.questionReply ? [] : (props.draftAttachments ?? []);
+  const hasDraftAttachments = draftAttachments.length > 0;
+  const hasImageReferences = imageReferenceRanges(props.draft, draftAttachments).length > 0;
+  const emptyHistory = !props.messages.length && !!props.emptyState;
+  const hasDraft = !!props.draft.trim() || hasDraftAttachments || !!props.queueRetryPending;
+  const canAdd = !!props.onAddAttachments && !props.questionReply && props.expanded;
+  // With attachments, reserve 48px for the tray and start the textarea 6px below it.
+  const composerHeight = hasDraftAttachments
+    ? 48 + Math.max(32, textareaHeight + 6) + 12 + 1
+    : Math.max(65, textareaHeight + 25);
   const showStop =
-    props.generating && (!props.onSteerQueuedInput || !props.draft.trim() || props.queueBlocked);
+    props.generating &&
+    !props.queueRetryPending &&
+    (!props.onSteerQueuedInput ||
+      !hasDraft ||
+      props.queueBlocked ||
+      !!props.attachmentProblem ||
+      props.attaching);
   const canSend = props.questionReply
     ? !props.loading && !props.questionReply.submitting && props.questionReply.canSubmit
-    : props.configured &&
-      !!props.draft.trim() &&
+    : (props.configured || props.queueRetryPending) &&
+      hasDraft &&
       (!props.generating || (!!props.onSteerQueuedInput && !props.queueBlocked)) &&
       !props.loading &&
       !props.configSaving &&
-      !props.queuePending;
+      !props.queuePending &&
+      !props.attaching &&
+      (props.queueRetryPending || !props.attachmentProblem);
+  const sendLabel = props.queueRetryPending ? "重试上一条消息" : "发送消息";
   const title =
     props.title || props.messages.find((message) => message.role === "user")?.text || "新的对话";
 
+  const composerElement = useCallback(
+    () => imageComposer.current?.element() ?? composer.current,
+    [],
+  );
+  const focusComposer = useCallback(() => {
+    const editor = imageComposer.current;
+    if (editor) editor.focus();
+    else composer.current?.focus();
+  }, []);
+
   const focusRequest = props.expanded ? (props.focusRequest ?? 0) : null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Focus the replacement editor.
   useLayoutEffect(() => {
     if (focusRequest === null) return;
     let frame: number | undefined;
     const focus = () => {
-      composer.current?.focus();
+      focusComposer();
       if (frame !== undefined) cancelAnimationFrame(frame);
 
       // Chromium can restore another element's focus after the window focus event.
       frame = requestAnimationFrame(() => {
         frame = undefined;
         if (document.visibilityState === "visible" && document.hasFocus()) {
-          composer.current?.focus();
+          focusComposer();
         }
       });
     };
@@ -142,17 +205,38 @@ export function QuickChatPanel(props: QuickChatPanelProps) {
       window.removeEventListener("focus", focus);
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [focusRequest]);
+  }, [focusRequest, focusComposer, hasImageReferences]);
+
+  useLayoutEffect(() => {
+    if (!cursorRequest) return;
+    const { previousText, text, cursor, sessionId } = cursorRequest;
+    if (
+      !props.expanded ||
+      sessionId !== props.sessionId ||
+      (props.draft !== previousText && props.draft !== text)
+    ) {
+      setCursorRequest(undefined);
+      return;
+    }
+    if (props.draft !== text) return;
+
+    setCursorRequest(undefined);
+    if (composing.current) return;
+
+    const editor = imageComposer.current;
+    if (editor) editor.setCursor(cursor);
+    else composer.current?.setSelectionRange(cursor, cursor);
+  }, [cursorRequest, props.draft, props.expanded, props.sessionId]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Measure the controlled draft after each edit.
   useLayoutEffect(() => {
-    const input = composer.current;
+    const input = composerElement();
     if (!input || !props.expanded) return;
     input.style.height = "21px";
     const height = Math.min(105, Math.max(21, input.scrollHeight));
     input.style.height = `${height}px`;
-    setComposerHeight(Math.max(65, height + 25));
-  }, [props.draft, props.expanded]);
+    setTextareaHeight(height);
+  }, [props.draft, props.expanded, hasImageReferences, composerElement]);
 
   useLayoutEffect(() => {
     const sessionId = props.sessionId ?? "";
@@ -184,6 +268,19 @@ export function QuickChatPanel(props: QuickChatPanelProps) {
     if (historyAnchor) setHistoryAnchor(undefined);
   }, [props.messages, props.expanded, props.sessionId, historyAnchor]);
 
+  useLayoutEffect(() => {
+    const section = scroll.current;
+    const list = messageList.current;
+    if (emptyHistory || !props.expanded || !section || !list) return;
+    if (typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver(() => {
+      if (followOutput.current) section.scrollTop = section.scrollHeight;
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [props.expanded, emptyHistory]);
+
   async function loadPage(load: () => Promise<void>) {
     const element = scroll.current;
     const top = element?.getBoundingClientRect().top ?? 0;
@@ -204,12 +301,48 @@ export function QuickChatPanel(props: QuickChatPanelProps) {
     if (!canSend) return;
     followOutput.current = true;
     props.onSend();
-    composer.current?.focus();
+    focusComposer();
   }
 
   function newConversation() {
     props.onNewConversation();
-    composer.current?.focus();
+    focusComposer();
+  }
+
+  function setComposerCursor(text: string, cursor: number, previousText = props.draft) {
+    setCursorRequest({
+      previousText,
+      text,
+      cursor,
+      sessionId: props.sessionId,
+    });
+  }
+
+  async function addAttachments(files: File[], source?: "image" | "file") {
+    const session = scrollSession.current;
+    try {
+      const insertion = await props.onAddAttachments?.(
+        files,
+        source,
+        () => imageComposer.current?.cursor() ?? composer.current?.selectionEnd,
+      );
+      if (insertion) setComposerCursor(insertion.text, insertion.cursor, insertion.previousText);
+    } catch (error) {
+      if (scrollSession.current === session) {
+        const message = error instanceof Error ? error.message : "读取附件失败，请重试。";
+        titleBar.current?.showErrorToast(message);
+      }
+    }
+  }
+
+  function editImageDraft(
+    text: string,
+    cursor: number,
+    offsets: ReadonlyMap<string, number>,
+    removed: boolean,
+  ) {
+    props.onDraftChange(text, offsets);
+    if (removed) setComposerCursor(text, cursor);
   }
 
   async function openMessageLink(url: string) {
@@ -224,51 +357,99 @@ export function QuickChatPanel(props: QuickChatPanelProps) {
     }
   }
 
+  const composerClass = `min-w-0 flex-1 bg-transparent text-sm leading-[21px] text-ink
+    ${hasDraftAttachments ? "mt-1.5 self-start" : ""}`;
+  const composerEvents = {
+    onPasteCapture(event: ClipboardEvent<HTMLElement>) {
+      if (!canAdd || !event.clipboardData.files.length) return;
+      event.preventDefault();
+      if (!props.attaching) void addAttachments(Array.from(event.clipboardData.files));
+    },
+    onCompositionStart() {
+      composing.current = true;
+    },
+    onCompositionEnd() {
+      composing.current = false;
+    },
+    onKeyDownCapture(event: KeyboardEvent<HTMLElement>) {
+      if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+      if (event.key !== "Enter" || event.shiftKey) return;
+      event.preventDefault();
+      const first = props.queuedInputs?.[0];
+      if (props.generating && !props.questionReply && !props.queueBlocked && !hasDraft && first) {
+        if (first.mode === "steering") props.onInterruptQueuedInput?.(first.id);
+        else if (first.mode === "follow-up") props.onSteerQueuedInput?.(first.id);
+      } else {
+        send();
+      }
+    },
+  };
+
   const input = (
     <div className="relative shrink-0 border-t border-subtle" style={{ height: composerHeight }}>
-      <div className="flex min-h-16 items-center gap-2 px-6 py-3">
-        <textarea
-          ref={composer}
-          aria-label="快速对话输入"
-          placeholder={props.questionReply ? "回复上面的问题，Enter 提交" : "输入消息，Enter 发送"}
-          disabled={props.questionReply?.submitting}
-          rows={1}
-          value={props.draft}
-          className="min-w-0 flex-1 resize-none bg-transparent text-sm leading-[21px] text-ink placeholder:text-muted"
-          onChange={(event) => props.onDraftChange(event.target.value)}
-          onCompositionStart={() => {
-            composing.current = true;
-          }}
-          onCompositionEnd={() => {
-            composing.current = false;
-          }}
-          onKeyDown={(event) => {
-            if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              const first = props.queuedInputs?.[0];
-              if (
-                props.generating &&
-                !props.questionReply &&
-                !props.queueBlocked &&
-                !props.draft.trim() &&
-                first
-              ) {
-                if (first.mode === "steering") props.onInterruptQueuedInput?.(first.id);
-                else if (first.mode === "follow-up") props.onSteerQueuedInput?.(first.id);
-              } else {
-                send();
-              }
+      {hasDraftAttachments && (
+        <fieldset
+          aria-label="待发送附件"
+          className="flex h-12 min-w-0 items-center gap-2 overflow-x-auto px-6"
+        >
+          {draftAttachments.map(({ attachment, data, reference }) => (
+            <AgentAttachmentPreview
+              key={attachment.attachmentId}
+              attachment={attachment}
+              data={data}
+              reference={reference}
+              onRemove={() => props.onRemoveAttachment?.(attachment.attachmentId)}
+            />
+          ))}
+        </fieldset>
+      )}
+      {/* The icon's 12px inset includes the card's 1px border. */}
+      <div
+        className={`flex items-center ${hasDraftAttachments ? "pb-3" : "min-h-16 py-3"} ${
+          canAdd ? "pl-[3px] pr-6" : "px-6"
+        }`}
+      >
+        {canAdd && (
+          <QuickChatAttachmentMenu
+            disabled={props.attaching}
+            onSelect={(files, source) => {
+              void addAttachments(files, source);
+              focusComposer();
+            }}
+          />
+        )}
+        {hasImageReferences ? (
+          <QuickChatImageInput
+            {...composerEvents}
+            ref={imageComposer}
+            draft={props.draft}
+            attachments={draftAttachments}
+            className={composerClass}
+            onEdit={editImageDraft}
+          />
+        ) : (
+          <textarea
+            {...composerEvents}
+            ref={composer}
+            aria-label="快速对话输入"
+            placeholder={
+              props.questionReply ? "回复上面的问题，Enter 提交" : "输入消息，Enter 发送"
             }
-          }}
-        />
+            disabled={props.questionReply?.submitting}
+            rows={1}
+            value={props.draft}
+            className={`${composerClass} resize-none placeholder:text-muted`}
+            onChange={(event) => props.onDraftChange(event.target.value)}
+          />
+        )}
         <button
           type="button"
-          aria-label={props.questionReply ? "提交回答" : showStop ? "停止生成" : "发送消息"}
+          aria-label={props.questionReply ? "提交回答" : showStop ? "停止生成" : sendLabel}
+          title={props.queueRetryPending && !props.questionReply ? sendLabel : undefined}
           disabled={props.questionReply ? !canSend : !showStop && !canSend}
           onClick={showStop && !props.questionReply ? props.onStop : send}
-          className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-primary
-            text-white disabled:cursor-not-allowed disabled:opacity-40"
+          className="ml-2 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg
+            bg-primary text-white disabled:cursor-not-allowed disabled:opacity-40"
         >
           {showStop && !props.questionReply ? (
             <span className="size-3 rounded-sm bg-current" />
@@ -295,7 +476,7 @@ export function QuickChatPanel(props: QuickChatPanelProps) {
             type="button"
             aria-label="停止生成"
             onClick={props.onStop}
-            className="flex size-8 shrink-0 items-center justify-center rounded-lg
+            className="ml-2 flex size-8 shrink-0 items-center justify-center rounded-lg
               text-muted hover:bg-hover"
           >
             <span className="size-3 rounded-sm bg-current" />
@@ -313,11 +494,9 @@ export function QuickChatPanel(props: QuickChatPanelProps) {
         if (!props.expanded || event.defaultPrevented || hasOpenModal()) return;
         if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.currentTarget.querySelector('[data-quick-chat-keyboard-layer="true"]')) return;
-        const inComposer = event.target === composer.current;
-        if (
-          event.key === "Escape" ||
-          (event.key === "ArrowUp" && inComposer && !props.draft.trim())
-        ) {
+        const inComposer =
+          event.target instanceof Node && composerElement()?.contains(event.target);
+        if (event.key === "Escape" || (event.key === "ArrowUp" && inComposer && !hasDraft)) {
           event.preventDefault();
           props.onCollapse();
         } else if (
@@ -386,12 +565,12 @@ export function QuickChatPanel(props: QuickChatPanelProps) {
               }}
               className={`min-h-0 flex-1 px-4 [overflow-anchor:none] ${animating ? "overflow-hidden" : "overflow-y-auto"}`}
             >
-              {!props.messages.length && props.emptyState ? (
+              {emptyHistory ? (
                 <div className="flex min-h-full items-center justify-center py-8">
                   {props.emptyState}
                 </div>
               ) : (
-                <div className="flex flex-col gap-3 py-3">
+                <div ref={messageList} className="flex flex-col gap-3 py-3">
                   {props.historyHasMore && onLoadOlderRuns && (
                     <div className="text-center text-xs text-muted">
                       <button
@@ -427,6 +606,7 @@ export function QuickChatPanel(props: QuickChatPanelProps) {
                         finalResponseBlockIds={message.finalResponseBlockIds}
                         onCopy={props.onCopyMessageText}
                         onOpenUrl={openMessageLink}
+                        onReadAttachment={props.onReadAttachment}
                         interactions={props.interactions}
                         itemPage={props.itemPages?.get(message.id)}
                         loadMoreItems={
@@ -475,6 +655,11 @@ export function QuickChatPanel(props: QuickChatPanelProps) {
                 <span className="h-px flex-1 bg-line" />
               </div>
             )}
+            {props.attachmentProblem && !props.questionReply && (
+              <p role="status" className="px-6 py-1 text-xs text-danger">
+                {props.attachmentProblem}
+              </p>
+            )}
             {props.onModelChange && <QuickChatComposerControls {...props} />}
             {props.onSteerQueuedInput &&
               props.onInterruptQueuedInput &&
@@ -483,6 +668,9 @@ export function QuickChatPanel(props: QuickChatPanelProps) {
                 <QuickChatQueue
                   items={props.queuedInputs ?? []}
                   draft={props.draft}
+                  hasDraftAttachments={hasDraftAttachments}
+                  replying={!!props.questionReply}
+                  queueRetryPending={props.queueRetryPending}
                   onSteer={props.onSteerQueuedInput}
                   onInterrupt={props.onInterruptQueuedInput}
                   onEdit={props.onEditQueuedInput}

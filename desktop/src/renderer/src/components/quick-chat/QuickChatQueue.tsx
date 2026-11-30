@@ -1,16 +1,20 @@
+import type { AgentAttachment } from "proto-desktop-ts";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 export interface QuickChatQueuedInput {
   id: string;
   text: string;
+  attachments?: AgentAttachment[];
   mode: "follow-up" | "steering" | "interrupting";
 }
 
 interface QuickChatQueueProps {
   items: QuickChatQueuedInput[];
   draft: string;
+  hasDraftAttachments?: boolean;
   replying?: boolean;
+  queueRetryPending?: boolean;
   onSteer: (id: string) => void;
   onInterrupt: (id: string) => void;
   onEdit: (id: string, text: string) => Promise<boolean>;
@@ -18,10 +22,18 @@ interface QuickChatQueueProps {
   onRecoverEdit: (text: string) => void;
 }
 
+function label(item: QuickChatQueuedInput) {
+  return [item.text, ...(item.attachments ?? []).map((attachment) => attachment.name)]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function QuickChatQueue({
   items,
   draft,
+  hasDraftAttachments,
   replying,
+  queueRetryPending,
   onSteer,
   onInterrupt,
   onEdit,
@@ -33,6 +45,9 @@ export function QuickChatQueue({
   const menuRef = useRef<HTMLDivElement>(null);
   const editRef = useRef<HTMLInputElement>(null);
   const menuItem = items.find((item) => item.id === menu?.id);
+  const editingItem = items.find((item) => item.id === editing?.id);
+  const hasDraft = !!draft.trim() || hasDraftAttachments;
+  const canSteerWithEnter = !replying && !queueRetryPending && !hasDraft;
 
   const lostEdit = !!editing && !items.some((item) => item.id === editing.id);
   const focusKey = editing ? `${editing.id}:${lostEdit}` : undefined;
@@ -60,7 +75,7 @@ export function QuickChatQueue({
   }, [menu]);
 
   async function saveEdit() {
-    if (!editing?.text.trim()) return;
+    if (!editing || (!editing.text.trim() && !editingItem?.attachments?.length)) return;
     const current = editing;
     if (await onEdit(current.id, current.text.trim())) {
       setEditing((value) => (value === current ? undefined : value));
@@ -105,11 +120,11 @@ export function QuickChatQueue({
                   }}
                 />
               ) : (
-                <span className="min-w-0 flex-1 truncate text-sm text-ink" title={item.text}>
-                  {item.text}
+                <span className="min-w-0 flex-1 truncate text-sm text-ink" title={label(item)}>
+                  {label(item)}
                 </span>
               )}
-              {index === 0 && !replying && !draft.trim() && item.mode !== "interrupting" ? (
+              {index === 0 && canSteerWithEnter && item.mode !== "interrupting" ? (
                 <button
                   type="button"
                   className="flex w-[76px] shrink-0 cursor-pointer items-center gap-0.5
@@ -140,7 +155,7 @@ export function QuickChatQueue({
               </span>
               <button
                 type="button"
-                aria-label={`删除消息：${item.text}`}
+                aria-label={`删除消息：${label(item)}`}
                 className="flex size-5 shrink-0 cursor-pointer items-center justify-center
                   rounded text-muted hover:bg-hover hover:text-ink focus-visible:ring-2
                   focus-visible:ring-primary/60"
@@ -164,7 +179,7 @@ export function QuickChatQueue({
               </button>
               <button
                 type="button"
-                aria-label={`消息选项：${item.text}`}
+                aria-label={`消息选项：${label(item)}`}
                 data-queue-menu-trigger
                 aria-expanded={menu?.id === item.id}
                 className="flex size-6 shrink-0 cursor-pointer items-center justify-center
@@ -209,7 +224,7 @@ export function QuickChatQueue({
                 <button
                   type="button"
                   className="cursor-pointer text-primary-text disabled:cursor-not-allowed disabled:opacity-40"
-                  disabled={!!draft.trim() || !editing.text.trim()}
+                  disabled={hasDraft || !editing.text.trim()}
                   onClick={() => {
                     onRecoverEdit(editing.text);
                     setEditing(undefined);

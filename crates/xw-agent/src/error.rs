@@ -3,6 +3,8 @@
 pub enum AgentError {
     #[error("invalid argument: {0}")]
     InvalidArgument(&'static str),
+    #[error("{0}")]
+    InvalidAttachment(&'static str),
     #[error("not found: {0}")]
     NotFound(&'static str),
     #[error("conflict: {0}")]

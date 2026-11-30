@@ -1,4 +1,6 @@
+import { create } from "@bufbuild/protobuf";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { AgentAttachmentKind, AgentAttachmentSchema } from "proto-desktop-ts";
 import { afterEach, expect, test, vi } from "vitest";
 import { QuickChatChatPreview } from "./QuickChatChatPreview";
 import { QuickChatPanel, type QuickChatPanelProps } from "./QuickChatPanel";
@@ -7,6 +9,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function input() {
@@ -185,6 +188,90 @@ test.each([
   expect(props.onCollapse).toHaveBeenCalledOnce();
 });
 
+test("the attachment menu selects images and files and paste forwards clipboard files", () => {
+  const onAddAttachments = vi.fn<NonNullable<QuickChatPanelProps["onAddAttachments"]>>();
+  const props = menuPanel({ onAddAttachments });
+  const trigger = screen.getByRole("button", { name: "添加附件" });
+  const image = new File([], "截图.png", { type: "image/png" });
+  const file = new File(["example"], "notes.txt", { type: "text/plain" });
+  const paths = [
+    { option: "图片", picker: "选择图片", value: image, kind: "image" },
+    { option: "文件", picker: "选择文件", value: file, kind: "file" },
+  ];
+  for (const path of paths) {
+    fireEvent.click(trigger);
+    const picker = screen.getByLabelText(path.picker);
+    const openPicker = vi.spyOn(picker, "click");
+    fireEvent.click(screen.getByRole("button", { name: path.option }));
+    expect(openPicker).toHaveBeenCalledOnce();
+    fireEvent.change(picker, { target: { files: [path.value] } });
+    expect(onAddAttachments).toHaveBeenLastCalledWith(
+      [path.value],
+      path.kind,
+      expect.any(Function),
+    );
+    expect(onAddAttachments.mock.lastCall?.[2]?.()).toBe(0);
+    expect(input()).toHaveFocus();
+  }
+  expect(fireEvent.paste(input(), { clipboardData: { files: [image, file] } })).toBe(false);
+  expect(onAddAttachments).toHaveBeenLastCalledWith([image, file], undefined, expect.any(Function));
+  expect(onAddAttachments.mock.lastCall?.[2]?.()).toBe(0);
+  expect(fireEvent.paste(input(), { clipboardData: { files: [], types: ["text/plain"] } })).toBe(
+    true,
+  );
+  expect(onAddAttachments).toHaveBeenCalledTimes(3);
+
+  fireEvent.click(trigger);
+  fireEvent.keyDown(screen.getByRole("button", { name: "图片" }), { key: "Escape" });
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(props.onCollapse).not.toHaveBeenCalled();
+});
+
+test("image paste puts the caret after the chip when the draft commits on a later frame", async () => {
+  vi.useFakeTimers();
+  const beforeCaret = "前文[图 #1]";
+  const text = `${beforeCaret}后文`;
+  const props = menuPanel({
+    draft: "前文后文",
+    onAddAttachments: async () => ({ previousText: "前文后文", text, cursor: beforeCaret.length }),
+  });
+  const image = new File([], "capture.png", { type: "image/png" });
+  (input() as HTMLTextAreaElement).setSelectionRange(2, 2);
+  await act(async () => {
+    fireEvent.paste(input(), { clipboardData: { files: [image] } });
+  });
+  act(() => vi.advanceTimersByTime(20));
+
+  props.rerender(
+    <QuickChatPanel
+      {...props}
+      draft={text}
+      draftAttachments={[
+        {
+          attachment: create(AgentAttachmentSchema, {
+            attachmentId: "image",
+            kind: AgentAttachmentKind.IMAGE,
+            name: image.name,
+          }),
+          data: new Uint8Array(),
+          reference: "[图 #1]",
+        },
+      ]}
+    />,
+  );
+
+  const editor = input();
+  expect(editor).toHaveFocus();
+  const caret = document.getSelection();
+  if (!caret?.focusNode) throw new Error("Missing composer caret");
+  expect(caret.isCollapsed).toBe(true);
+  const prefix = document.createRange();
+  prefix.selectNodeContents(editor);
+  prefix.setEnd(caret.focusNode, caret.focusOffset);
+  expect(prefix.toString()).toBe(beforeCaret);
+});
+
 test("prepending an earlier page keeps the previous message at the same viewport position", async () => {
   let messageTop = 35;
   const load = vi.fn(async () => {
@@ -211,6 +298,37 @@ test("prepending an earlier page keeps the previous message at the same viewport
   expect(load).toHaveBeenCalledOnce();
   expect(within(scroller).getByText("Older")).toBeVisible();
   expect(scroller.scrollTop).toBe(145);
+});
+
+test("history content growth keeps the latest reply visible only in follow mode", () => {
+  let resized!: () => void;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  menuPanel();
+  const scroller = screen.getByRole("region", { name: "对话消息" });
+  let height = 1000;
+  Object.defineProperty(scroller, "scrollHeight", { get: () => height });
+  Object.defineProperty(scroller, "clientHeight", { value: 200 });
+
+  resized();
+  expect(scroller.scrollTop).toBe(1000);
+  height = 1200;
+  resized();
+  expect(scroller.scrollTop).toBe(1200);
+
+  scroller.scrollTop = 300;
+  fireEvent.scroll(scroller);
+  height = 1400;
+  resized();
+  expect(scroller.scrollTop).toBe(300);
 });
 
 test("unimplemented title actions show a toast in a conversation without pretending to edit", () => {
@@ -389,5 +507,5 @@ test("a failed file link shows a window toast outside the conversation", async (
   expect(alert).toHaveTextContent("链接打开失败，请重试。");
   expect(messages).not.toContainElement(alert);
   expect(alert.parentElement).toBe(document.body);
-  expect(alert).toHaveClass("fixed", "left-1/2", "top-[30px]", "-translate-x-1/2");
+  expect(alert).toHaveClass("fixed", "left-1/2", "top-[60px]", "-translate-x-1/2");
 });

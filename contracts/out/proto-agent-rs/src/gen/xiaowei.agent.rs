@@ -38,17 +38,99 @@ impl ::prost::Name for ModelInfoWarning {
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AgentAttachment {
+    #[prost(string, tag = "1")]
+    pub attachment_id: ::prost::alloc::string::String,
+    #[prost(enumeration = "AgentAttachmentKind", tag = "2")]
+    pub kind: i32,
+    /// Display basename, without directories or control characters, up to 240 UTF-8 bytes.
+    #[prost(string, tag = "3")]
+    pub name: ::prost::alloc::string::String,
+    /// Required for IMAGE: image/png, image/jpeg or image/webp. Absent for unknown file types.
+    #[prost(string, optional, tag = "4")]
+    pub mime_type: ::core::option::Option<::prost::alloc::string::String>,
+    /// At most 4 MiB for IMAGE and 64 KiB for a UTF-8 text FILE.
+    #[prost(uint32, tag = "5")]
+    pub size_bytes: u32,
+}
+impl ::prost::Name for AgentAttachment {
+    const NAME: &'static str = "AgentAttachment";
+    const PACKAGE: &'static str = "xiaowei.agent";
+    fn full_name() -> ::prost::alloc::string::String {
+        "xiaowei.agent.AgentAttachment".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/xiaowei.agent.AgentAttachment".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadAttachmentRequest {
+    #[prost(string, tag = "1")]
+    pub session_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub attachment_id: ::prost::alloc::string::String,
+}
+impl ::prost::Name for ReadAttachmentRequest {
+    const NAME: &'static str = "ReadAttachmentRequest";
+    const PACKAGE: &'static str = "xiaowei.agent";
+    fn full_name() -> ::prost::alloc::string::String {
+        "xiaowei.agent.ReadAttachmentRequest".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/xiaowei.agent.ReadAttachmentRequest".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadAttachmentResponse {
+    #[prost(message, optional, tag = "1")]
+    pub attachment: ::core::option::Option<AgentAttachment>,
+    #[prost(bytes = "vec", tag = "2")]
+    pub data: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for ReadAttachmentResponse {
+    const NAME: &'static str = "ReadAttachmentResponse";
+    const PACKAGE: &'static str = "xiaowei.agent";
+    fn full_name() -> ::prost::alloc::string::String {
+        "xiaowei.agent.ReadAttachmentResponse".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/xiaowei.agent.ReadAttachmentResponse".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoreAttachmentRequest {
+    #[prost(string, tag = "1")]
+    pub session_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub attachment: ::core::option::Option<AgentAttachment>,
+    #[prost(bytes = "vec", tag = "3")]
+    pub data: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for StoreAttachmentRequest {
+    const NAME: &'static str = "StoreAttachmentRequest";
+    const PACKAGE: &'static str = "xiaowei.agent";
+    fn full_name() -> ::prost::alloc::string::String {
+        "xiaowei.agent.StoreAttachmentRequest".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/xiaowei.agent.StoreAttachmentRequest".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AgentUserInput {
-    #[prost(oneof = "agent_user_input::Content", tags = "1")]
+    #[prost(oneof = "agent_user_input::Content", tags = "1, 2")]
     pub content: ::core::option::Option<agent_user_input::Content>,
 }
 /// Nested message and enum types in `AgentUserInput`.
 pub mod agent_user_input {
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum Content {
-        /// MVP supports text only. Nonblank UTF-8; request total <= 64 KiB.
+        /// Nonblank UTF-8. Text and UTF-8 files together are at most 64 KiB per input.
         #[prost(string, tag = "1")]
         Text(::prost::alloc::string::String),
+        /// References an attachment stored in this session. Events and history carry metadata.
+        #[prost(message, tag = "2")]
+        Attachment(super::AgentAttachment),
     }
 }
 impl ::prost::Name for AgentUserInput {
@@ -1201,7 +1283,7 @@ pub struct StartRunRequest {
     /// input/config conflicts. A lost response does not authorize a fresh ID retry.
     #[prost(string, tag = "2")]
     pub input_id: ::prost::alloc::string::String,
-    /// Required, 1..64 text entries, ordered and preserved without trimming.
+    /// Required, 1..64 ordered entries. At most 8 attachments with <= 8 MiB of images total.
     #[prost(message, repeated, tag = "3")]
     pub input: ::prost::alloc::vec::Vec<AgentUserInput>,
     /// Absent inherits session defaults. Present overrides this run only.
@@ -1921,6 +2003,35 @@ impl ModelInfoWarningCode {
             "MODEL_INFO_WARNING_CODE_NOT_FOUND" => Some(Self::NotFound),
             "MODEL_INFO_WARNING_CODE_UNAVAILABLE" => Some(Self::Unavailable),
             "MODEL_INFO_WARNING_CODE_INVALID_RESPONSE" => Some(Self::InvalidResponse),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum AgentAttachmentKind {
+    Unspecified = 0,
+    Image = 1,
+    File = 2,
+}
+impl AgentAttachmentKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "AGENT_ATTACHMENT_KIND_UNSPECIFIED",
+            Self::Image => "AGENT_ATTACHMENT_KIND_IMAGE",
+            Self::File => "AGENT_ATTACHMENT_KIND_FILE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "AGENT_ATTACHMENT_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "AGENT_ATTACHMENT_KIND_IMAGE" => Some(Self::Image),
+            "AGENT_ATTACHMENT_KIND_FILE" => Some(Self::File),
             _ => None,
         }
     }

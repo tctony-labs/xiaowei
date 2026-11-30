@@ -20,7 +20,7 @@
 
 macOS Launcher 从隐藏到显示时捕获一次唤起来源。来源可以是本应用聚焦的具体窗口，也可以是外部应用及其窗口快照。重复点击 Tray 或在主窗口内切换模式沿用同一次来源。
 
-在 macOS 上，先用 `showInactive()` 将 Launcher 显示在当前 Space，再调用 `focus()`。窗口创建时一次性设置跨 Space 可见，并传入 `skipTransformProcessType: true`，避免 Electron 因配置跨 Space 而显示 Dock 图标。
+在 macOS 上，先用 `showInactive()` 将 Launcher 显示在当前 Space，再调用 `focus()`。进入 Quick Chat 时先激活应用，让输入框能接收键盘事件。窗口创建时一次性设置跨 Space 可见，并传入 `skipTransformProcessType: true`，避免 Electron 因配置跨 Space 而显示 Dock 图标。
 
 | 主窗口交互 | 焦点处理 |
 | --- | --- |

@@ -158,6 +158,7 @@ impl AgentService {
         } else {
             None
         };
+        self.attachments.verify_input(id, &request.input)?;
         if crate::tool_registry::has_unclosed_calls(&session.history) {
             return Err(AgentError::Conflict(
                 "previous tool results remain unresolved",
@@ -175,10 +176,7 @@ impl AgentService {
             + request
                 .input
                 .iter()
-                .map(|i| match &i.content {
-                    Some(agent_user_input::Content::Text(t)) => t.len(),
-                    _ => 0,
-                })
+                .map(Message::encoded_len)
                 .sum::<usize>()
             + 2048
             > MAX_DISPLAY_BYTES
@@ -192,6 +190,18 @@ impl AgentService {
         }
         let info = info.and_then(|info| crate::model::validate_info(&config.model_ref, info));
         let queried = info.as_ref().ok().cloned();
+        let content = input::to_blocks(&request.input);
+        if queried.as_ref().is_some_and(|info| {
+            !info
+                .capabilities
+                .input_modalities
+                .contains(&xw_agent_types::InputModality::Image)
+        }) && (content.iter().any(input::is_image) || input::has_images(&session.history))
+        {
+            return Err(AgentError::InvalidAttachment(
+                "当前模型不支持图片，请切换支持图片的模型",
+            ));
+        }
         if session.view.config.as_ref() == Some(&config) {
             session.model_query += 1;
             crate::model::apply_info(session, &config.model_ref, info);
@@ -212,17 +222,7 @@ impl AgentService {
         let started_at_ms = now_ms()?;
         session.view.updated_at_ms = started_at_ms;
         let user = ModelMessage::User(UserMessage {
-            content: request
-                .input
-                .iter()
-                .map(|i| match &i.content {
-                    Some(agent_user_input::Content::Text(text)) => ContentBlock::Text {
-                        text: text.clone(),
-                        signature: None,
-                    },
-                    _ => unreachable!("validated text input"),
-                })
-                .collect(),
+            content,
             timestamp_ms: started_at_ms,
         });
         let permission_mode = session.permission_mode;
@@ -380,6 +380,15 @@ impl AgentService {
         let done = CancellationToken::new();
         session.active = Some(ActiveRun {
             run_id: plan.request.run_id,
+            image_input: plan
+                .model
+                .capabilities
+                .as_ref()
+                .is_some_and(|capabilities| {
+                    capabilities
+                        .input_modalities
+                        .contains(&xw_agent_types::InputModality::Image)
+                }),
             permission_mode: session.permission_mode,
             cancellation: cancellation.clone(),
             done: done.clone(),

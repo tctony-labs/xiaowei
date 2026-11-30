@@ -329,7 +329,7 @@ for (const selection of ["before-create", "before-ready", "shortcut", "renderer"
     await new Promise(setImmediate);
     assert.equal(window.alwaysOnTop, true);
     assert.equal(applicationActive, true);
-    assert.equal(foreground, process.platform === "darwin" ? sourceProcess : process.pid);
+    assert.equal(foreground, process.pid);
     window.focused = false;
     window.emit("blur");
     assert.equal(window.visible, false);
@@ -340,6 +340,25 @@ for (const selection of ["before-create", "before-ready", "shortcut", "renderer"
     assert.equal(window.visible, false);
     assert.equal(restores, 1);
     launcher.prepareQuit();
+  });
+}
+
+for (const changeMode of ["shortcut", "renderer"]) {
+  test(`${changeMode} activates Quick Chat when switching from visible search`, {
+    skip: process.platform !== "darwin",
+  }, async (t) => {
+    const { launcher } = trackedLauncher(t);
+    const sourceProcess = process.pid + 10000;
+    foreground = sourceProcess;
+    await launcher.create();
+    await launcher.showMode("search");
+    assert.equal(window.focused, true);
+    assert.equal(foreground, sourceProcess);
+
+    if (changeMode === "shortcut") launcher.openMode("quick-chat");
+    else launcher.modeChanged("quick-chat");
+    assert.equal(foreground, process.pid);
+    assert.equal(launcher.snapshot().pinned, false);
   });
 }
 

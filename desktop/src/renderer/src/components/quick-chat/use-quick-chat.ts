@@ -1,7 +1,9 @@
 import { create, fromBinary } from "@bufbuild/protobuf";
 import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import {
+  AgentAttachmentKind,
   AgentModelConfigSchema,
+  ModelInput,
   ModelSettingsChangedSchema,
   type ModelSettingsSnapshot,
   OpenFileLinkRequestSchema,
@@ -11,11 +13,12 @@ import {
   SettingsAnchor,
   WriteClipboardTextRequestSchema,
 } from "proto-desktop-ts";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Subscription } from "xiaowei-gateway";
 import { thinkingLevels } from "../../../../shared/llm-models";
 import { isLocalFileLink } from "../../../../shared/local-file-link";
 import type { Services } from "../../services";
+import { attachmentLimitError, inputAttachments, inputText } from "../agent-chat/attachments";
 import { agentChatClient } from "../agent-chat/client";
 import { useSessionViewing } from "../agent-chat/use-session-viewing";
 
@@ -127,6 +130,23 @@ export function useQuickChat(services: Services, viewing = false) {
   const modelHint = client.session?.modelInfoWarning
     ? `${modelLabel} 模型配置获取失败，部分功能可能出现异常`
     : undefined;
+  const draftAttachments = client.draftAttachments;
+  const draftMetadata = draftAttachments.map((item) => item.attachment);
+  const attachmentProblem =
+    attachmentLimitError(client.draft, draftMetadata) ??
+    (selectedModel &&
+    !selectedModel.input.includes(ModelInput.IMAGE) &&
+    draftMetadata.some((item) => item.kind === AgentAttachmentKind.IMAGE)
+      ? "当前模型不支持图片，请切换支持图片的模型。"
+      : undefined);
+  const sessionId = client.session?.sessionId;
+  const readAttachment = useCallback(
+    (attachmentId: string) => {
+      if (!sessionId) return Promise.reject(new Error("Missing session"));
+      return client.loadAttachment(sessionId, attachmentId);
+    },
+    [client, sessionId],
+  );
 
   function select(next: { modelRef: string; reasoning?: string }) {
     if (client.session) void client.setConfig(create(AgentModelConfigSchema, next)).catch(() => {});
@@ -153,30 +173,30 @@ export function useQuickChat(services: Services, viewing = false) {
       await client.respondInteraction(client.pendingQuestion.interactionId);
       return;
     }
+    const retrying = client.hasUncertainQueueInput;
+    if (client.attaching || client.configuring || client.queueChanging || client.pendingPermission)
+      return;
     if (
-      !configured ||
-      !client.draft.trim() ||
-      client.configuring ||
-      client.queueChanging ||
-      client.pendingPermission
+      !retrying &&
+      (!configured || (!client.draft.trim() && !draftAttachments.length) || attachmentProblem)
     )
       return;
-    const submitted = client.draft;
+    const submitted = client.draftSnapshot;
     try {
-      if (client.busy || client.hasUncertainQueueInput) {
-        if (!client.activeRunId && !client.hasUncertainQueueInput) return;
-        const sessionId = await client.queueInput(submitted);
-        if (client.draftFor(sessionId) === submitted) client.setDraft("", sessionId);
+      if (client.busy || retrying) {
+        if (!client.activeRunId && !retrying) return;
+        await client.queueInput(submitted.text, submitted.attachments);
         return;
       }
       const sessionId = await client.send(
-        submitted,
+        submitted.text,
         create(AgentModelConfigSchema, {
           modelRef: selection.modelRef,
           reasoning: selection.reasoning || undefined,
         }),
+        submitted.attachments,
       );
-      if (client.draftFor(sessionId) === submitted) client.setDraft("", sessionId);
+      client.clearSubmittedDraft(sessionId, submitted);
     } catch {
       /* The client keeps uncertain input visible and never automatically resends it. */
     }
@@ -198,7 +218,14 @@ export function useQuickChat(services: Services, viewing = false) {
     onLoadRunItems: (runId: string) => client.loadRunItems(runId),
     onLoadItemContent: (...input: Parameters<typeof client.loadItemContent>) =>
       client.loadItemContent(...input),
-    sessionId: client.session?.sessionId ?? null,
+    sessionId: sessionId ?? null,
+    onReadAttachment: sessionId ? readAttachment : undefined,
+    draftAttachments,
+    attaching: client.attaching,
+    attachmentProblem,
+    onAddAttachments: (...args: Parameters<typeof client.addAttachments>) =>
+      client.addAttachments(...args),
+    onRemoveAttachment: (id: string) => client.removeAttachment(id),
     title: client.session?.title || undefined,
     onRename: (title: string) => void client.setTitle(title).catch(() => {}),
     isRegeneratingTitle: client.regeneratingTitle,
@@ -255,11 +282,11 @@ export function useQuickChat(services: Services, viewing = false) {
     },
     queueBlocked: client.pendingPermission,
     queuePending: client.queueChanging,
+    queueRetryPending: client.hasUncertainQueueInput,
     queuedInputs: (client.session?.queuedInputs ?? []).map((input) => ({
       id: input.inputId,
-      text: input.input
-        .flatMap((block) => (block.content.case === "text" ? [block.content.value] : []))
-        .join("\n"),
+      attachments: inputAttachments(input.input).map((item) => item.attachment),
+      text: inputText(input.input),
       mode:
         input.mode === QueuedInputMode.STEERING
           ? ("steering" as const)
@@ -286,10 +313,10 @@ export function useQuickChat(services: Services, viewing = false) {
     noModels: !!snapshot && !modelRef && !snapshot.applicationError && !configError,
     loading: client.initializing || (!client.session && !snapshot && !configError),
     error,
-    onDraftChange: (text: string) => {
+    onDraftChange: (text: string, offsets?: ReadonlyMap<string, number>) => {
       if (client.pendingQuestion)
         client.setInteractionText(client.pendingQuestion.interactionId, text);
-      else client.setDraft(text);
+      else client.setDraft(text, undefined, offsets);
     },
     onSend: () => void send(),
     onStop: () => void client.stop().catch(() => {}),

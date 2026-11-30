@@ -23,16 +23,7 @@ impl PendingInput {
         };
         QueuedInput {
             input_id: self.accepted.input_id.to_string(),
-            input: user
-                .content
-                .iter()
-                .filter_map(|block| match block {
-                    domain::ContentBlock::Text { text, .. } => Some(AgentUserInput {
-                        content: Some(agent_user_input::Content::Text(text.clone())),
-                    }),
-                    _ => None,
-                })
-                .collect(),
+            input: crate::input::from_blocks(&user.content),
             mode: match self.mode {
                 domain::InputMode::FollowUp => QueuedInputMode::FollowUp,
                 domain::InputMode::Steering => QueuedInputMode::Steering,
@@ -66,10 +57,30 @@ pub(crate) fn publish(state: &mut State, id: domain::SessionId) {
 }
 
 pub(crate) fn steering_input(session: &Session, run_id: domain::RunId) -> Option<&PendingInput> {
-    session
-        .queue
-        .iter()
-        .find(|input| input.mode == domain::InputMode::Steering && input.target == Some(run_id))
+    steering_position(session, run_id).map(|position| &session.queue[position])
+}
+
+pub(crate) fn steering_position(session: &Session, run_id: domain::RunId) -> Option<usize> {
+    let active = session
+        .active
+        .as_ref()
+        .filter(|active| active.run_id == run_id)?;
+    session.queue.iter().position(|input| {
+        input.mode == domain::InputMode::Steering
+            && input.target == Some(run_id)
+            && accepts_steering(active, input)
+    })
+}
+
+fn accepts_steering(active: &crate::session::ActiveRun, input: &PendingInput) -> bool {
+    active.image_input
+        || !matches!(&input.message.message, domain::AgentMessage::User(user)
+        if user.content.iter().any(|block| matches!(block,
+            domain::ContentBlock::Attachment(domain::Attachment {
+                kind: domain::AttachmentKind::Image,
+                ..
+            }) | domain::ContentBlock::Image { .. }
+        )))
 }
 
 fn reserved(session: &Session, input_id: domain::InputId) -> bool {
@@ -90,16 +101,7 @@ pub(crate) fn finish_dispatch(session: &mut Session, id: domain::InputId) {
 }
 
 fn recorded(id: domain::InputId, inputs: &[AgentUserInput], at: i64) -> domain::RecordedMessage {
-    let content = inputs
-        .iter()
-        .map(|input| match &input.content {
-            Some(agent_user_input::Content::Text(text)) => domain::ContentBlock::Text {
-                text: text.clone(),
-                signature: None,
-            },
-            _ => unreachable!("validated text"),
-        })
-        .collect::<Vec<_>>();
+    let content = crate::input::to_blocks(inputs);
     domain::RecordedMessage {
         message_id: domain::MessageId::new(),
         block_ids: content.iter().map(|_| domain::BlockId::new()).collect(),
@@ -183,6 +185,7 @@ impl AgentService {
         if session.queue.len() >= 128 {
             return Err(AgentError::ResourceExhausted("queued inputs"));
         }
+        self.attachments.verify_input(id, &request.input)?;
         let at = now_ms()?;
         let message = recorded(input_id, &request.input, at);
         let accepted = domain::InputAccepted {
@@ -244,6 +247,7 @@ impl AgentService {
         if reserved(session, input_id) {
             return Err(AgentError::Conflict("input dispatching"));
         }
+        self.attachments.verify_input(id, &start.input)?;
         let at = now_ms()?;
         let message = recorded(input_id, &start.input, at);
         commit(
@@ -379,6 +383,13 @@ impl AgentService {
                 .ok_or(AgentError::Conflict("run not active"))?;
             if active.committed {
                 return Err(AgentError::Conflict("run already settled"));
+            }
+            if mode == domain::InputMode::Steering
+                && !accepts_steering(active, &session.queue[position])
+            {
+                return Err(AgentError::InvalidAttachment(
+                    "当前运行无法接收图片，可在本轮结束后发送",
+                ));
             }
             if session.queue.iter().any(|entry| {
                 entry.mode == domain::InputMode::Interrupt && entry.accepted.input_id != input_id

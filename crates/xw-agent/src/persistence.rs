@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use xw_agent_rollout::{Journal, RolloutError, RolloutStore, WriterState};
+use xw_agent_rollout::{Journal, RolloutError, WriterState};
 use xw_agent_types as domain;
 
 use crate::{AgentError, AgentHost, AgentService, protocol::*, service::now_ms, session::Session};
@@ -16,14 +16,17 @@ pub(crate) fn storage_error(error: RolloutError) -> AgentError {
 impl AgentService {
     /// Blocking file initialization; embedding hosts must run this off their UI thread.
     pub fn with_rollout(host: Arc<dyn AgentHost>, root: PathBuf) -> Result<Self, AgentError> {
-        let mut service = Self::new(host);
-        let store = RolloutStore::new(root);
+        let service = Self::with_storage(host, Some(root));
+        let store = service.rollout.as_ref().expect("persistent root");
         {
             let mut state = service.state()?;
             for id in store.session_ids().map_err(storage_error)? {
                 let (mut journal, repair) = store.open(id).map_err(storage_error)?;
                 crate::settle_interrupted(&mut journal, None, now_ms()?).map_err(storage_error)?;
                 let mut session = restore(journal)?;
+                service
+                    .attachments
+                    .migrate_legacy(id, &session.referenced_attachments)?;
                 crate::tool_registry::bind(&mut session, &state.tools)?;
                 if repair.discarded_bytes > 0 {
                     log::debug!(
@@ -34,7 +37,6 @@ impl AgentService {
                 state.sessions.insert(id, session);
             }
         }
-        service.rollout = Some(store);
         Ok(service)
     }
 }
@@ -71,11 +73,15 @@ impl Session {
         payload: domain::EntryPayload,
         timestamp: i64,
     ) -> Result<Option<domain::JournalEntry>, AgentError> {
-        self.journal
+        let attachments: Vec<_> = crate::attachments::referenced_ids(&payload).collect();
+        let entry = self
+            .journal
             .as_mut()
             .map(|journal| journal.append(payload, timestamp))
             .transpose()
-            .map_err(storage_error)
+            .map_err(storage_error)?;
+        self.referenced_attachments.extend(attachments);
+        Ok(entry)
     }
 
     pub(crate) fn commit_meta(&mut self, view: &AgentSession) -> Result<(), AgentError> {
@@ -124,6 +130,7 @@ impl Session {
         self.history = restored.history;
         self.summary_index = restored.summary_index;
         self.requests = restored.requests;
+        self.referenced_attachments = restored.referenced_attachments;
         self.queue = restored.queue;
         self.view.queued_inputs = restored.view.queued_inputs;
         self.interactions = restored.interactions;
@@ -212,6 +219,9 @@ fn project(journal: &Journal) -> Result<Session, AgentError> {
     let mut generations = std::collections::BTreeMap::new();
     let mut first_turns = std::collections::BTreeSet::new();
     for entry in entries {
+        session
+            .referenced_attachments
+            .extend(crate::attachments::referenced_ids(&entry.payload));
         match &entry.payload {
             domain::EntryPayload::InputAccepted(input) => {
                 accepted.insert(input.input_id, input);
@@ -285,20 +295,7 @@ fn project(journal: &Journal) -> Result<Session, AgentError> {
                             gen_id: None,
                             content: Some(agent_item::Content::UserMessage(AgentUserMessage {
                                 input_id: Some(input_id),
-                                content: user
-                                    .content
-                                    .iter()
-                                    .filter_map(|block| match block {
-                                        domain::ContentBlock::Text { text, .. } => {
-                                            Some(AgentUserInput {
-                                                content: Some(agent_user_input::Content::Text(
-                                                    text.clone(),
-                                                )),
-                                            })
-                                        }
-                                        _ => None,
-                                    })
-                                    .collect(),
+                                content: crate::input::from_blocks(&user.content),
                             })),
                             ..Default::default()
                         });
@@ -324,16 +321,7 @@ fn project(journal: &Journal) -> Result<Session, AgentError> {
                 };
                 let message = input_messages[&input_id];
                 let content = match &message.message {
-                    domain::AgentMessage::User(user) => user
-                        .content
-                        .iter()
-                        .filter_map(|block| match block {
-                            domain::ContentBlock::Text { text, .. } => Some(AgentUserInput {
-                                content: Some(agent_user_input::Content::Text(text.clone())),
-                            }),
-                            _ => None,
-                        })
-                        .collect(),
+                    domain::AgentMessage::User(user) => crate::input::from_blocks(&user.content),
                     _ => return Err(AgentError::Persistence),
                 };
                 let item_id = run_input_item_id(
@@ -507,16 +495,7 @@ fn project(journal: &Journal) -> Result<Session, AgentError> {
         let domain::AgentMessage::User(user) = &input.message.message else {
             return Err(AgentError::Persistence);
         };
-        let content = user
-            .content
-            .iter()
-            .filter_map(|block| match block {
-                domain::ContentBlock::Text { text, .. } => Some(AgentUserInput {
-                    content: Some(agent_user_input::Content::Text(text.clone())),
-                }),
-                _ => None,
-            })
-            .collect();
+        let content = crate::input::from_blocks(&user.content);
         session.requests.insert(
             input_id,
             StartRunRequest {
@@ -558,9 +537,6 @@ impl Session {
         queued: Option<&crate::queue::PendingInput>,
         manual: bool,
     ) -> Result<Option<domain::EntryId>, AgentError> {
-        if self.journal.is_none() {
-            return Ok(None);
-        }
         self.prepare_writer()?;
         let started_at = now_ms()?;
         let boundary = self.boundary(None);
@@ -579,17 +555,7 @@ impl Session {
                 max_tool_calls: 50,
             },
         };
-        let content = request
-            .input
-            .iter()
-            .map(|input| match &input.content {
-                Some(agent_user_input::Content::Text(text)) => domain::ContentBlock::Text {
-                    text: text.clone(),
-                    signature: None,
-                },
-                _ => unreachable!("validated input"),
-            })
-            .collect::<Vec<_>>();
+        let content = crate::input::to_blocks(&request.input);
         let mut block_ids = vec![user_item_id];
         block_ids.extend((1..content.len()).map(|_| domain::BlockId::new()));
         if queued.is_none() {

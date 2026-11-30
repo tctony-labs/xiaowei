@@ -69,6 +69,7 @@ identity!(
     GenId,
     MessageId,
     BlockId,
+    AttachmentId,
     ToolId,
     InteractionId,
     ClientRequestId,

@@ -1,5 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+use crate::AttachmentId;
+
+pub const MAX_CONTEXT_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_INPUT_TEXT_BYTES: usize = 64 * 1024;
+
 /// Model history, distinct from public App Server projections and control messages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -71,6 +76,7 @@ pub enum ContentBlock {
         mime_type: String,
         data: Vec<u8>,
     },
+    Attachment(Attachment),
     Thinking {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,6 +94,52 @@ pub enum ContentBlock {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         namespace: Option<String>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentKind {
+    Image,
+    File,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attachment {
+    pub attachment_id: AttachmentId,
+    pub kind: AttachmentKind,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    pub size_bytes: u32,
+}
+
+impl Attachment {
+    pub fn valid(&self) -> bool {
+        if self.name.trim().is_empty()
+            || self.name.len() > 240
+            || matches!(self.name.as_str(), "." | "..")
+            || self.name.contains(['/', '\\'])
+            || self.name.chars().any(char::is_control)
+        {
+            return false;
+        }
+        match self.kind {
+            AttachmentKind::Image => {
+                (1..=4 * 1024 * 1024).contains(&self.size_bytes)
+                    && matches!(
+                        self.mime_type.as_deref(),
+                        Some("image/png" | "image/jpeg" | "image/webp")
+                    )
+            }
+            AttachmentKind::File => {
+                self.size_bytes as usize <= MAX_INPUT_TEXT_BYTES
+                    && self.mime_type.as_ref().is_none_or(|mime| {
+                        !mime.is_empty() && mime.len() <= 128 && !mime.chars().any(char::is_control)
+                    })
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

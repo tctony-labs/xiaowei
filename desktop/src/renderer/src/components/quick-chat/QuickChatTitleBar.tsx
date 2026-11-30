@@ -722,7 +722,7 @@ export default function QuickChatTitleBar({
             createPortal(
               <div
                 role="alert"
-                className="pointer-events-none fixed left-1/2 top-[30px] z-50 -translate-x-1/2
+                className="pointer-events-none fixed left-1/2 top-[60px] z-50 -translate-x-1/2
                   rounded-md border border-line bg-elevated px-2.5 py-1 text-xs text-danger shadow-lg"
               >
                 {toast.text}

@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package xiaowei.agent;
 
+import "google/protobuf/empty.proto";
+
 // Embedded App Server contract; not Codex wire compatible.
 // Session corresponds to Codex Thread, Run to Codex Turn; Item is a UI projection.
 // IDs are canonical UUIDv7 strings. Host supplies the rollout root for durable sessions.
@@ -14,6 +16,7 @@ service Agent {
   rpc ReadSessionRuns(ReadSessionRunsRequest) returns (ReadSessionResponse);
   rpc ReadRunItems(ReadRunItemsRequest) returns (ReadRunItemsResponse);
   rpc ReadItemContent(ReadItemContentRequest) returns (ReadItemContentResponse);
+  rpc ReadAttachment(ReadAttachmentRequest) returns (ReadAttachmentResponse);
   // Commits session defaults immediately; an active run retains its own snapshot.
   // Stale expected_metadata_revision is conflict. Observe SessionConfigUpdated.
   rpc SetSessionConfig(SetSessionConfigRequest) returns (SetSessionConfigResponse);
@@ -31,6 +34,9 @@ service Agent {
   // First frame acknowledges protection from automatic archive; closing/cancelling
   // the stream releases it. Independent of SubscribeSession and manual archive/delete.
   rpc TrackSessionViewing(TrackSessionViewingRequest) returns (stream SessionViewingReady);
+  // Saves a session-local copy. A repeat with the same ID, metadata and bytes succeeds.
+  // Only the latest 32 uploads not referenced by a committed input are retained.
+  rpc StoreAttachment(StoreAttachmentRequest) returns (google.protobuf.Empty);
   // Accepts one run per session; returns immediately, completion follows on SubscribeSession.
   rpc StartRun(StartRunRequest) returns (StartRunResponse);
   // Continues an interrupted or failed Run in the same session.
@@ -92,10 +98,45 @@ message ModelInfoWarning {
   ModelInfoWarningCode code = 2;
 }
 
+enum AgentAttachmentKind {
+  AGENT_ATTACHMENT_KIND_UNSPECIFIED = 0;
+  AGENT_ATTACHMENT_KIND_IMAGE = 1;
+  AGENT_ATTACHMENT_KIND_FILE = 2;
+}
+
+message AgentAttachment {
+  string attachment_id = 1;
+  AgentAttachmentKind kind = 2;
+  // Display basename, without directories or control characters, up to 240 UTF-8 bytes.
+  string name = 3;
+  // Required for IMAGE: image/png, image/jpeg or image/webp. Absent for unknown file types.
+  optional string mime_type = 4;
+  // At most 4 MiB for IMAGE and 64 KiB for a UTF-8 text FILE.
+  uint32 size_bytes = 5;
+}
+
+message ReadAttachmentRequest {
+  string session_id = 1;
+  string attachment_id = 2;
+}
+
+message ReadAttachmentResponse {
+  AgentAttachment attachment = 1;
+  bytes data = 2;
+}
+
+message StoreAttachmentRequest {
+  string session_id = 1;
+  AgentAttachment attachment = 2;
+  bytes data = 3;
+}
+
 message AgentUserInput {
   oneof content {
-    // MVP supports text only. Nonblank UTF-8; request total <= 64 KiB.
+    // Nonblank UTF-8. Text and UTF-8 files together are at most 64 KiB per input.
     string text = 1;
+    // References an attachment stored in this session. Events and history carry metadata.
+    AgentAttachment attachment = 2;
   }
 }
 
@@ -582,7 +623,7 @@ message StartRunRequest {
   // Stable input identity for correlation and idempotency; same ID with different
   // input/config conflicts. A lost response does not authorize a fresh ID retry.
   string input_id = 2;
-  // Required, 1..64 text entries, ordered and preserved without trimming.
+  // Required, 1..64 ordered entries. At most 8 attachments with <= 8 MiB of images total.
   repeated AgentUserInput input = 3;
   // Absent inherits session defaults. Present overrides this run only.
   // Persist session defaults independently through SetSessionConfig.

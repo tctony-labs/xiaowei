@@ -19,12 +19,16 @@ struct Host {
 impl AgentHost for Host {
     fn get_model_info(&self, model_ref: String) -> ModelInfoFuture {
         Box::pin(async move {
+            let mut input_modalities = vec![domain::InputModality::Text];
+            if model_ref == "vision" {
+                input_modalities.push(domain::InputModality::Image);
+            }
             Ok(ModelInfo {
                 model_ref,
                 provider_name: "fixture".into(),
                 model_name: "fixture".into(),
                 capabilities: domain::ModelCapabilities {
-                    input_modalities: vec![domain::InputModality::Text],
+                    input_modalities,
                     supports_reasoning: false,
                     context_window: 16_000,
                     max_output_tokens: 4096,
@@ -555,6 +559,108 @@ async fn steering_without_tool_boundary_becomes_follow_up_and_interrupt_starts_n
         AgentRunStatus::Interrupted as i32
     );
     assert_eq!(current.display_run(2).unwrap().input_id, next.to_string());
+}
+
+#[tokio::test]
+async fn steering_checks_the_active_run_model_before_consuming_images() {
+    let root = tempfile::tempdir().unwrap();
+    let host = Arc::new(Host::default());
+    let service = AgentService::open(host.clone(), root.path().into())
+        .await
+        .unwrap();
+    let id = start(&service).await;
+    wait(|| host.pending.lock().unwrap().len() == 1).await;
+    let (run_id, revision) = {
+        let state = service.state().unwrap();
+        let session = &state.sessions[&id];
+        (
+            session.active.as_ref().unwrap().run_id,
+            session.view.metadata_revision,
+        )
+    };
+    service
+        .set_session_config(SetSessionConfigRequest {
+            session_id: id.to_string(),
+            config: Some(AgentModelConfig {
+                model_ref: "vision".into(),
+                reasoning: None,
+            }),
+            expected_metadata_revision: revision,
+        })
+        .await
+        .unwrap();
+
+    let data = b"\x89PNG\r\n\x1a\n".to_vec();
+    let image = AgentAttachment {
+        attachment_id: domain::AttachmentId::new().to_string(),
+        kind: AgentAttachmentKind::Image as i32,
+        name: "test.png".into(),
+        mime_type: Some("image/png".into()),
+        size_bytes: data.len() as u32,
+    };
+    service
+        .store_attachment(StoreAttachmentRequest {
+            session_id: id.to_string(),
+            attachment: Some(image.clone()),
+            data,
+        })
+        .await
+        .unwrap();
+    let input_id = domain::InputId::new();
+    service
+        .queue_input(
+            QueueInputRequest {
+                session_id: id.to_string(),
+                input_id: input_id.to_string(),
+                input: vec![AgentUserInput {
+                    content: Some(agent_user_input::Content::Attachment(image)),
+                }],
+            },
+            queue_source(),
+        )
+        .await
+        .unwrap();
+    let error = service
+        .steer_input(QueuedInputActionRequest {
+            session_id: id.to_string(),
+            input_id: input_id.to_string(),
+            run_id: Some(run_id.to_string()),
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(error, AgentError::InvalidAttachment(_)));
+    assert_eq!(
+        service.state().unwrap().sessions[&id].queue[0].mode,
+        domain::InputMode::FollowUp
+    );
+
+    host.pending.lock().unwrap()[0]
+        .send(GenerationEvent::Finished(message(true)))
+        .unwrap();
+    wait(|| host.pending.lock().unwrap().len() >= 2).await;
+    assert_eq!(service.state().unwrap().sessions[&id].queue.len(), 1);
+    host.pending.lock().unwrap()[1]
+        .send(GenerationEvent::Finished(message(false)))
+        .unwrap();
+    wait(|| host.pending.lock().unwrap().len() >= 3).await;
+    host.pending.lock().unwrap()[2]
+        .send(GenerationEvent::Finished(message(false)))
+        .unwrap();
+    wait(|| host.pending.lock().unwrap().len() >= 4).await;
+    {
+        let state = service.state().unwrap();
+        let session = &state.sessions[&id];
+        assert_eq!(
+            session.display_run(0).unwrap().status,
+            AgentRunStatus::Completed as i32
+        );
+        assert_eq!(
+            session.display_run(1).unwrap().input_id,
+            input_id.to_string()
+        );
+    }
+    assert_eq!(host.calls.lock().unwrap()[3].model_ref, "vision");
+    service.close().await.unwrap();
 }
 
 #[tokio::test]

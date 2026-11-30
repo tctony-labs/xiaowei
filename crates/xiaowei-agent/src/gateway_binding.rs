@@ -24,6 +24,8 @@ pub mod xiaowei_agent_agent_service {
         xw_gateway::binding::Method::new("xiaowei.agent.Agent.ReadRunItems", xw_gateway::MethodKind::Unary);
     pub const READ_ITEM_CONTENT: xw_gateway::binding::Method<proto_agent_rs::xiaowei::agent::ReadItemContentRequest, proto_agent_rs::xiaowei::agent::ReadItemContentResponse> =
         xw_gateway::binding::Method::new("xiaowei.agent.Agent.ReadItemContent", xw_gateway::MethodKind::Unary);
+    pub const READ_ATTACHMENT: xw_gateway::binding::Method<proto_agent_rs::xiaowei::agent::ReadAttachmentRequest, proto_agent_rs::xiaowei::agent::ReadAttachmentResponse> =
+        xw_gateway::binding::Method::new("xiaowei.agent.Agent.ReadAttachment", xw_gateway::MethodKind::Unary);
     pub const SET_SESSION_CONFIG: xw_gateway::binding::Method<proto_agent_rs::xiaowei::agent::SetSessionConfigRequest, proto_agent_rs::xiaowei::agent::SetSessionConfigResponse> =
         xw_gateway::binding::Method::new("xiaowei.agent.Agent.SetSessionConfig", xw_gateway::MethodKind::Unary);
     pub const SET_SESSION_TITLE: xw_gateway::binding::Method<proto_agent_rs::xiaowei::agent::SetSessionTitleRequest, proto_agent_rs::xiaowei::agent::SetSessionTitleResponse> =
@@ -36,6 +38,8 @@ pub mod xiaowei_agent_agent_service {
         xw_gateway::binding::StreamMethod::new("xiaowei.agent.Agent.SubscribeSession");
     pub const TRACK_SESSION_VIEWING: xw_gateway::binding::StreamMethod<proto_agent_rs::xiaowei::agent::TrackSessionViewingRequest, proto_agent_rs::xiaowei::agent::SessionViewingReady> =
         xw_gateway::binding::StreamMethod::new("xiaowei.agent.Agent.TrackSessionViewing");
+    pub const STORE_ATTACHMENT: xw_gateway::binding::Method<proto_agent_rs::xiaowei::agent::StoreAttachmentRequest, ()> =
+        xw_gateway::binding::Method::new("xiaowei.agent.Agent.StoreAttachment", xw_gateway::MethodKind::Unary);
     pub const START_RUN: xw_gateway::binding::Method<proto_agent_rs::xiaowei::agent::StartRunRequest, proto_agent_rs::xiaowei::agent::StartRunResponse> =
         xw_gateway::binding::Method::new("xiaowei.agent.Agent.StartRun", xw_gateway::MethodKind::Unary);
     pub const CONTINUE_RUN: xw_gateway::binding::Method<proto_agent_rs::xiaowei::agent::ContinueRunRequest, proto_agent_rs::xiaowei::agent::ContinueRunResponse> =

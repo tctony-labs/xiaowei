@@ -503,13 +503,11 @@ async fn drive(
                 let began = Instant::now();
                 let steering = {
                     let state = shared.lock().unwrap();
-                    state.sessions[&request.session_id]
-                        .queue
-                        .iter()
-                        .any(|input| {
-                            input.mode == domain::InputMode::Steering
-                                && input.target == Some(request.run_id)
-                        })
+                    crate::queue::steering_input(
+                        &state.sessions[&request.session_id],
+                        request.run_id,
+                    )
+                    .is_some()
                 };
                 let mut skipped =
                     cancellation.is_cancelled() || status == RunStatus::Failed || steering;
@@ -1174,15 +1172,15 @@ fn start_next(
         return Ok(Ok(false));
     }
     let session = state.sessions.get_mut(&request.session_id).unwrap();
-    let upcoming =
-        crate::queue::steering_input(session, request.run_id).map(|input| &input.message.message);
+    let steering = crate::queue::steering_position(session, request.run_id);
+    let upcoming = steering.map(|position| &session.queue[position].message.message);
     let budget = ContextBudget::new(
         model_budget,
         sample,
         &session.history,
         upcoming.map_or(&[], std::slice::from_ref),
     );
-    if budget.projected > budget.hard_limit {
+    if budget.exceeds_input() {
         return Ok(Err(crate::compaction::INPUT_LIMIT));
     }
     let at = now_ms()?;
@@ -1197,9 +1195,7 @@ fn start_next(
         at,
     )?;
     let mut inserted = None;
-    if let Some(position) = session.queue.iter().position(|input| {
-        input.mode == domain::InputMode::Steering && input.target == Some(request.run_id)
-    }) {
+    if let Some(position) = steering {
         let input = session.queue[position].clone();
         let consumed = session.append(
             domain::EntryPayload::InputConsumed(domain::InputConsumed {

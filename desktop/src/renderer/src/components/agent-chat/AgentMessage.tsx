@@ -1,6 +1,7 @@
 import { AgentInteractionStatus, AgentItemField, AgentToolStatus } from "proto-desktop-ts";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { QuickChatMessage } from "../quick-chat/QuickChatPanel";
+import { AgentAttachmentPreview } from "./AgentAttachmentPreview";
 import { AgentCopyButton } from "./AgentCopyButton";
 import { AgentInteraction } from "./AgentInteraction";
 import { AgentItemPreviewButton } from "./AgentItemPreviewButton";
@@ -8,6 +9,7 @@ import { AgentMarkdown } from "./AgentMarkdown";
 import { AgentMessageTime } from "./AgentMessageTime";
 import { AgentProcessGroup } from "./AgentProcessGroup";
 import { AgentToolCall } from "./AgentToolCall";
+import { inputImageReference } from "./attachments";
 import {
   type AgentGenerationState,
   groupMessageBlocks,
@@ -23,6 +25,7 @@ interface AgentMessageProps {
   onOpenUrl: (url: string) => void;
   interactions?: InteractionControls;
   onLoadItem?: LoadAgentItem;
+  onReadAttachment?: (attachmentId: string) => Promise<Uint8Array>;
   loadMoreItems?: () => void;
   itemPage?: { loading: boolean; error: string };
 }
@@ -35,6 +38,7 @@ export function AgentMessage({
   onOpenUrl,
   interactions,
   onLoadItem,
+  onReadAttachment,
   loadMoreItems,
   itemPage,
 }: AgentMessageProps) {
@@ -54,13 +58,46 @@ export function AgentMessage({
   }, [message.role, generating, runStartedAtMs]);
 
   if (message.role === "user") {
+    const content = message.input?.some((item) => item.content.case === "attachment")
+      ? message.input.map((item) => item.content)
+      : [{ case: "text" as const, value: message.text }];
     return (
       <div className="agent-message items-end">
-        <p className="max-w-full rounded-xl bg-hover px-3 py-2 whitespace-pre-wrap break-words">
-          {message.text}
-        </p>
+        {content.map((part, index) => {
+          if (part.case === "attachment") {
+            return (
+              <AgentAttachmentPreview
+                key={part.value.attachmentId}
+                attachment={part.value}
+                onRead={onReadAttachment}
+              />
+            );
+          }
+          if (part.case === "text" && part.value) {
+            const reference = message.input && inputImageReference(message.input, index + 1);
+            return (
+              <p
+                key={
+                  // biome-ignore lint/suspicious/noArrayIndexKey: Text parts have fixed positions.
+                  `text-${index}`
+                }
+                className="max-w-full rounded-xl bg-hover px-3 py-2 whitespace-pre-wrap break-words"
+              >
+                {reference ? (
+                  <>
+                    {part.value.slice(0, -reference.length)}
+                    <span className="quick-chat-image-reference">{reference}</span>
+                  </>
+                ) : (
+                  part.value
+                )}
+              </p>
+            );
+          }
+          return null;
+        })}
         <div className="agent-message-actions">
-          <AgentCopyButton text={message.text ?? ""} label="复制消息" onCopy={onCopy} />
+          {message.text && <AgentCopyButton text={message.text} label="复制消息" onCopy={onCopy} />}
           <AgentMessageTime timestampMs={message.timestampMs} />
         </div>
       </div>

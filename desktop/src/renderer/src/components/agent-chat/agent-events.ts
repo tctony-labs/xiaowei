@@ -5,8 +5,10 @@ import {
   AgentRunStatus,
   type AgentSession,
   AgentSessionStatus,
+  type AgentUserInput,
 } from "proto-desktop-ts";
 import type { QuickChatMessage } from "../quick-chat/QuickChatPanel";
+import { inputText } from "./attachments";
 import { messageBlocks } from "./message-blocks";
 
 export function applyAgentEvent(
@@ -179,12 +181,7 @@ export function mergeItems(current: AgentItem[], page: AgentItem[], terminal = f
 export function chatMessages(session?: AgentSession): QuickChatMessage[] {
   return (session?.runs ?? []).flatMap((run) => {
     const user = run.items.find((item) => item.content.case === "userMessage");
-    const userText =
-      user?.content.case === "userMessage"
-        ? user.content.value.content
-            .flatMap((input) => (input.content.case === "text" ? [input.content.value] : []))
-            .join("\n")
-        : "";
+    const initialInput = user?.content.case === "userMessage" ? user.content.value.content : [];
     const status =
       run.status === AgentRunStatus.IN_PROGRESS
         ? "generating"
@@ -193,8 +190,16 @@ export function chatMessages(session?: AgentSession): QuickChatMessage[] {
           : run.status === AgentRunStatus.INTERRUPTED
             ? "cancelled"
             : "failed";
-    const segments: { userId?: string; text: string; items: AgentItem[] }[] = [
-      { userId: run.continuedFromRunId ? undefined : run.inputId, text: userText, items: [] },
+    const segments: {
+      userId?: string;
+      input: AgentUserInput[];
+      items: AgentItem[];
+    }[] = [
+      {
+        userId: run.continuedFromRunId ? undefined : run.inputId,
+        input: initialInput,
+        items: [],
+      },
     ];
     let seenFirstUser = !!run.continuedFromRunId;
     for (const item of run.items) {
@@ -203,10 +208,11 @@ export function chatMessages(session?: AgentSession): QuickChatMessage[] {
           seenFirstUser = true;
           continue;
         }
-        const text = item.content.value.content
-          .flatMap((input) => (input.content.case === "text" ? [input.content.value] : []))
-          .join("\n");
-        segments.push({ userId: item.itemId, text, items: [] });
+        segments.push({
+          userId: item.itemId,
+          input: item.content.value.content,
+          items: [],
+        });
       } else {
         segments.at(-1)?.items.push(item);
       }
@@ -220,7 +226,8 @@ export function chatMessages(session?: AgentSession): QuickChatMessage[] {
               {
                 id: segment.userId,
                 role: "user" as const,
-                text: segment.text,
+                text: inputText(segment.input),
+                input: segment.input,
                 timestampMs: index === 0 ? run.startedAtMs : undefined,
               },
             ]),

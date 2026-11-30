@@ -28,13 +28,10 @@ export function createLauncherWindow(options: {
   let requestedMode: LauncherMode | "toggle" | undefined;
   let generation = 0;
 
-  function isPinnedQuickChat(): boolean {
-    return launcherPinned && launcherMode === "quick-chat";
-  }
-
   function focusLauncher(): void {
     if (!launcher || launcher.isDestroyed()) return;
-    if (process.platform === "darwin" && isPinnedQuickChat()) {
+    if (process.platform === "darwin" && launcherMode === "quick-chat") {
+      // A key panel can still need app activation to receive keyboard input on macOS.
       app.focus({ steal: true });
     }
     launcher.focus();
@@ -43,7 +40,7 @@ export function createLauncherWindow(options: {
   function modeChanged(mode: LauncherMode): void {
     if (launcherMode === mode) return;
     launcherMode = mode;
-    if (isPinnedQuickChat() && launcher && !launcher.isDestroyed() && launcher.isVisible()) {
+    if (mode === "quick-chat" && launcher && !launcher.isDestroyed() && launcher.isVisible()) {
       focusLauncher();
     }
   }

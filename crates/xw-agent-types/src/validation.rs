@@ -217,6 +217,10 @@ fn message(
                     &path,
                 )?;
             }
+            ContentBlock::Attachment(attachment) => value(
+                matches!(message, AgentMessage::User(_)) && attachment.valid(),
+                &path,
+            )?,
             ContentBlock::Thinking { .. } => value(assistant, &path)?,
             ContentBlock::ToolCall {
                 id,

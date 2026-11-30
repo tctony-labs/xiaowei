@@ -41,6 +41,7 @@ pub(crate) struct Session {
         crate::interactive::InteractionRecord,
     >,
     pub requests: std::collections::BTreeMap<xw_agent_types::InputId, StartRunRequest>,
+    pub referenced_attachments: std::collections::HashSet<xw_agent_types::AttachmentId>,
     pub queue: Vec<crate::queue::PendingInput>,
     pub dispatching: Option<xw_agent_types::InputId>,
     pub dispatch_manual: bool,
@@ -92,6 +93,7 @@ impl Session {
             granted_paths: Vec::new(),
             interactions: Default::default(),
             requests: Default::default(),
+            referenced_attachments: Default::default(),
             queue: Vec::new(),
             dispatching: None,
             dispatch_manual: false,
@@ -130,6 +132,7 @@ pub(crate) struct TitleTask {
 
 pub(crate) struct ActiveRun {
     pub run_id: xw_agent_types::RunId,
+    pub image_input: bool,
     pub permission_mode: PermissionMode,
     pub cancellation: crate::CancellationToken,
     pub done: crate::CancellationToken,

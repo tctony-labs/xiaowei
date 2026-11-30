@@ -15,6 +15,8 @@ pub enum CodecError {
     ExpectedObject(&'static str),
     #[error("cost must be finite and nonnegative: {0}")]
     InvalidCost(&'static str),
+    #[error("attachment must be resolved before encoding a model message")]
+    UnresolvedAttachment,
 }
 
 pub fn decode_message(value: pb::ChatMessage) -> Result<AgentMessage, CodecError> {
@@ -209,6 +211,7 @@ pub fn encode_block(value: ContentBlock) -> Result<pb::ContentBlock, CodecError>
         ContentBlock::Image { mime_type, data } => {
             pb::content_block::Content::Image(pb::ImageContent { mime_type, data })
         }
+        ContentBlock::Attachment(_) => return Err(CodecError::UnresolvedAttachment),
         ContentBlock::Thinking {
             text,
             signature,

@@ -29,7 +29,7 @@ pub(crate) fn prepare(root: &Path, id: SessionId) -> Result<String, AgentError> 
     explicit(path.to_str())?.ok_or(AgentError::Persistence)
 }
 
-fn reject_symlink(path: &Path) -> Result<(), AgentError> {
+pub(crate) fn reject_symlink(path: &Path) -> Result<(), AgentError> {
     match path.symlink_metadata() {
         Ok(metadata) if metadata.is_symlink() || !metadata.is_dir() => Err(AgentError::Persistence),
         Ok(_) => Ok(()),

@@ -1,7 +1,10 @@
-use xw_agent_types::{AgentMessage, ModelBudget, TokenUsage};
+use xw_agent_types::{
+    AgentMessage, AttachmentKind, ContentBlock, MAX_CONTEXT_IMAGE_BYTES, ModelBudget, TokenUsage,
+};
 
 const AUTO_COMPACT_PERCENT: u64 = 80;
 const MAX_SAFE_TOKENS: u64 = (1 << 53) - 1;
+const ESTIMATED_IMAGE_TOKENS: u64 = 4096;
 
 pub const SUMMARY_MAX_TOKENS: u32 = 4_096;
 
@@ -17,7 +20,25 @@ pub fn estimate_tokens(messages: &[AgentMessage]) -> u64 {
             let bytes = serde_json::to_vec(message)
                 .expect("validated model message")
                 .len();
-            bytes.div_ceil(4) as u64 + 4
+            let attachment_tokens = match message {
+                AgentMessage::User(user) => user
+                    .content
+                    .iter()
+                    .map(|block| match block {
+                        ContentBlock::Attachment(attachment)
+                            if attachment.kind == AttachmentKind::Image =>
+                        {
+                            ESTIMATED_IMAGE_TOKENS
+                        }
+                        ContentBlock::Attachment(attachment) => {
+                            u64::from(attachment.size_bytes).div_ceil(4)
+                        }
+                        _ => 0,
+                    })
+                    .sum(),
+                _ => 0,
+            };
+            bytes.div_ceil(4) as u64 + 4 + attachment_tokens
         })
         .sum()
 }
@@ -44,6 +65,7 @@ pub struct ContextBudget {
     pub measured: Option<u64>,
     pub window: u64,
     pub hard_limit: u64,
+    image_bytes: usize,
 }
 
 impl ContextBudget {
@@ -64,18 +86,45 @@ impl ContextBudget {
                     .saturating_add(additional)
             })
         });
+        let image_bytes = history
+            .iter()
+            .chain(upcoming)
+            .map(|message| {
+                let blocks = match message {
+                    AgentMessage::User(user) => &user.content,
+                    AgentMessage::ToolResult(result) => &result.content,
+                    _ => return 0,
+                };
+                blocks
+                    .iter()
+                    .map(|block| match block {
+                        ContentBlock::Attachment(attachment)
+                            if attachment.kind == AttachmentKind::Image =>
+                        {
+                            attachment.size_bytes as usize
+                        }
+                        ContentBlock::Image { data, .. } => data.len(),
+                        _ => 0,
+                    })
+                    .sum::<usize>()
+            })
+            .sum();
         Self {
             projected: estimated.max(extrapolated.unwrap_or_default()),
             estimated,
             measured,
             window: model.context_window,
             hard_limit: model.context_window.saturating_sub(model.max_output_tokens),
+            image_bytes,
         }
     }
 
+    pub fn exceeds_input(&self) -> bool {
+        self.projected > self.hard_limit || self.image_bytes > MAX_CONTEXT_IMAGE_BYTES
+    }
+
     pub fn should_compact(&self) -> bool {
-        self.projected >= (self.window * AUTO_COMPACT_PERCENT).div_ceil(100)
-            || self.projected > self.hard_limit
+        self.projected >= (self.window * AUTO_COMPACT_PERCENT).div_ceil(100) || self.exceeds_input()
     }
 }
 

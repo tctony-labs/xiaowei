@@ -1,4 +1,5 @@
 //! Transport-independent Agent App Server with an owned SQLite catalog and authoritative JSONL history.
+mod attachments;
 mod catalog;
 mod compaction;
 mod context;
