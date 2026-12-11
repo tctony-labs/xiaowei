@@ -1,0 +1,9 @@
+{
+  "name": "@xiaowei/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./ui/account": "./src/ui/account.ts"
+  }
+}

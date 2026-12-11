@@ -3,6 +3,7 @@ packages:
   - gateway/ts
   - gateway/tests
   - desktop
+  - mobile
   - packages/*
   - crates/*/napi
 

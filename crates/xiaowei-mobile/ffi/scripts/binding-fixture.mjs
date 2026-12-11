@@ -138,7 +138,11 @@ export async function createFixture(binary, now, businessCode, options = {}) {
     session_id: "fixture-session",
     access_token: `access_${index}`,
     refresh_token: `refresh_${index}`,
-    access_expires_at_ms: String(now + 7_200_000),
+    access_expires_at_ms: String(
+      index === 0 && options.firstAccessLifetimeMs
+        ? Date.now() + options.firstAccessLifetimeMs
+        : now + 7_200_000,
+    ),
     refresh_expires_at_ms: String(now + 86_400_000),
   });
   const user = (updated) => ({

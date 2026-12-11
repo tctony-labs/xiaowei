@@ -1,65 +1,55 @@
 # XiaoWei Mobile
 
-小微的 iOS／Android Flutter 客户端。`lib/main.dart` 是共享入口，`lib/app.dart` 定义共享界面，`ios/` 和 `android/` 分别承载两端的构建与平台接入。
+小微的 iOS／Android 客户端。两端共用 Native Shell（NSH）TSX 界面，经 Rust 模块复用账号、HTTPS 和认证 WebSocket。使用小微账号的邮箱和密码登录，服务器为 `https://xiaowei.tctony.com`。账号页显示连接状态，支持重试和退出。
 
-双平台应用标识均为 `com.tctony.xiaowei`，迁移期间可与现有 [SwiftUI App](../ios/README.md) 共存。
+iOS 使用 Keychain，Android 使用 Keystore 支撑的加密存储。首次启动创建设备标识，成功登录后保存会话以供下次启动恢复。App 在后台暂停连接，回到前台恢复。
 
-## 登录和连接
+移动端界面源码位于 `mobile/src/`，入口为 `mobile/App.tsx`；通用 UI 及展示逻辑放在 `mobile/src/ui/` 下，按功能组织。桌面账号界面通过 `@xiaowei/mobile/ui/account` 共用其中的纯 TypeScript 函数。NSH 专属 Rust 适配层位于 `mobile/rust/`（包名 `xiaowei-mobile-nsh`）。
 
-使用小微账号的邮箱和密码登录。账号页显示当前邮箱及认证 WebSocket 的状态，并提供重试与退出登录。App 在后台暂停连接，回到前台后恢复。会话凭据由 iOS Keychain 或 Android Keystore 支撑的加密存储保管，用于下次启动恢复；App 不保存密码。
+## 准备
 
-Flutter 通过 [Dart／Rust 绑定](../crates/xiaowei-mobile/ffi/README.md#flutter-绑定) 调用已有移动网络和会话模块，沿用当前单服务器 `https://xiaowei.tctony.com`。
-
-## 开发与构建
-
-使用 `.fvmrc` 固定的 Flutter 3.50.1（Dart 3.14.0）。在 `mobile/` 下执行：
+安装 [NSH 0.8.1](https://github.com/longbridge/nsh/releases/tag/v0.8.1)，使 `nsh` 位于 PATH，或设置 `XIAOWEI_NSH_BIN` 指向其二进制。在仓库根执行：
 
 ```sh
-fvm install
-fvm flutter pub get
-fvm flutter analyze
-```
-
-iOS 需要 Xcode 和 iOS SDK；运行模拟器还需安装对应系统。最低支持 iOS 17。真机签名在本机的 `ios/Flutter/Local.xcconfig` 设置 `DEVELOPMENT_TEAM`，不提交个人签名信息。
-
-Android 使用项目的 Gradle Wrapper，需要 JDK 17 或更高版本、Android SDK API 35 和 36、Build Tools 36.0.0、NDK 28.2.13676358 和 CMake 3.22.1，最低支持 API 24。macOS 上可用 Android Studio 把 SDK 安装到用户共享目录 `~/Library/Android/sdk`。可用 `fvm flutter doctor -v` 检查工具链，首次安装时按 `fvm flutter doctor --android-licenses` 的提示确认 SDK 许可证。
-
-构建会调用仓库锁定的 Rust 工具链。按目标平台安装 Rust targets：
-
-```sh
+pnpm install --frozen-lockfile
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ```
 
-Intel Mac 的 iOS 模拟器使用 `x86_64-apple-ios`。普通构建直接使用仓库中的 Dart 与 Rust 绑定。
+- iOS 需要 Xcode 与 iOS SDK，最低系统为 iOS 17。真机需启用开发者模式，并使用覆盖应用 ID `com.tctony.xiaowei` 和目标设备的开发描述文件。
+- Android 需要 JDK、SDK Platform 36、Build Tools 和 NDK，最低系统为 Android 8（API 26）。真机需启用 USB 调试。工具从 `ANDROID_HOME`、`ANDROID_SDK_ROOT` 或系统默认 SDK 目录查找。
 
-### 日常运行
+iOS 真机签名在本地 `mobile/.ios-signing.json` 设置，文件由 Git 忽略：
 
-在仓库根目录运行：
+```json
+{
+  "sign": "Apple Development: <身份名称>",
+  "profile": "/absolute/path/to/Development.mobileprovision"
+}
+```
+
+也可通过 `XIAOWEI_IOS_SIGN` 和 `XIAOWEI_IOS_PROFILE` 指定。真机安装和启动时需保持设备解锁。
+
+## 运行
+
+在仓库根运行：
 
 | iOS | Android | 行为 |
 | --- | --- | --- |
-| `just ios <uuid>` | `just android <设备 ID 或 AVD 名称>` | 保存指定设备并运行 |
-| `just ios` | `just android` | 运行上次保存的设备。首次运行时从列表中选择 |
-| `just ios -s` | `just android -s` | 打开设备列表，保存重新选中的设备并运行 |
+| `just ios` | `just android` | 启动上次选定的设备；首次运行可从设备列表选择 |
+| `just ios -s` | `just android -s` | 改选设备并启动 |
+| `just ios <设备 ID>` | `just android <设备 ID 或 AVD 名称>` | 指定设备并保存选择 |
 
-设备选择分别保存在本机的 `mobile/.ios-device-id` 和 `mobile/.android-device-id`。选择列表需要交互终端。Android 可以用 AVD 名称启动模拟器，也可以用 `emulator-5554` 这样的设备 ID 指定已运行的模拟器。
+iOS 真机由 NSH 打包签名，再由 Xcode 的 `devicectl` 安装与启动。TSX 随签名包交付，修改后再次执行 `just ios` 即可安装更新。
 
-启动后使用 Flutter 的交互命令，`r` 热重载、`R` 热重启、`h` 或 `?` 查看帮助、`q` 退出。
+Android 使用 `nsh run` 启动 Mac 上的开发服务器，经 `adb reverse` 连接手机上的开发宿主。保持 `just android` 运行，保存 TSX 时 NSH 会重新打包，将变化的模块推送给宿主。未受影响的组件保留状态。修改 Rust 模块时，NSH 重新编译并重启宿主。日志入口见[移动端日志](docs/console-logging.md)。
 
-### 构建产物
-
-在 `mobile/` 下执行：
+## 检查和验收
 
 ```sh
-fvm flutter build ios --simulator --debug
-fvm flutter build apk --debug
-fvm dart run tool/build_release.dart ios --no-codesign
-fvm dart run tool/build_release.dart apk
+nsh check mobile
+cargo test -p xiaowei-mobile --locked
+node mobile/tests/verify-account.mjs --target android --device <设备 ID>
 ```
 
-Release 入口会在编译前注入 [日志源码位置](docs/console-logging.md)，尚未配置分发签名。可用 `fvm flutter run -d <device-id>` 在可用设备或模拟器上运行。
-
-## 登录链路验证
-
-在仓库根运行 `node mobile/tool/verify-account.mjs`。当前验证脚本需要 macOS、FVM、Node、Rust、Go 和 curl。它使用隔离服务和内存存储，从 Flutter 表单验证密码登录、真实认证连接、断线重连、会话恢复和退出。平台安全存储和 App 进程重启需分别在 iOS／Android 上验证。
+隔离验证入口使用 Go WebSocket fixture 和独立存储命名空间，验证错密码、登录、认证连接、凭据轮换、恢复和退出。iOS 的 NSH 自动用例使用模拟器；真机验收直接用 `just ios` 打开产品 App，并在机上操作。验证打包时使用 `nsh package mobile --target ios` 或 `nsh package mobile --target android`，签名及架构参数见 [NSH 打包说明](https://github.com/longbridge/nsh/blob/v0.8.1/website/docs/packaging.md)。

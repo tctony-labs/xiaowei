@@ -1,0 +1,23 @@
+[package]
+name = "xiaowei-mobile-nsh"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+fixture = []
+
+[dependencies]
+log = "0.4"
+nsh-core = "=0.8.1"
+prost = { workspace = true }
+proto-server-rs = { path = "../../contracts/out/proto-server-rs" }
+tokio = { version = "1", features = ["sync"] }
+uuid = { version = "1", features = ["v4"] }
+xiaowei-mobile = { path = "../../crates/xiaowei-mobile" }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+security-framework = "3"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2"
+keyring-core = "1"

@@ -271,6 +271,9 @@ importers:
 
   desktop:
     dependencies:
+      '@xiaowei/mobile':
+        specifier: workspace:*
+        version: link:../mobile
       xiaowei-agent:
         specifier: workspace:*
         version: link:../crates/xiaowei-agent/napi
@@ -423,6 +426,8 @@ importers:
       tsx:
         specifier: 4.23.13
         version: 4.23.13
+
+  mobile: {}
 
   packages/source-log:
     dependencies:

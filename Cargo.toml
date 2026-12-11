@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "desktop/inspect",
+    "mobile/rust",
     "contracts/out/*-rs",
     "contracts/tools",
     "gateway/rust",
