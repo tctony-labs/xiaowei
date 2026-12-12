@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { androidTools, mobile, nshCommand } from "./toolchain.mjs";
+import { prepareMobile } from "./prepare.mjs";
+import { config, iosProfilePath, mobile } from "./toolchain.mjs";
 
 function output(program, args, options) {
   return execFileSync(program, args, {
@@ -149,7 +150,6 @@ function runIosDevice(nsh, device) {
   if (!sign || !profile) {
     throw new Error("iOS 真机需在 mobile/.ios-signing.json 配置 sign 和 profile。");
   }
-  const config = JSON.parse(readFileSync(join(mobile, "nsh.json"), "utf8"));
   const directory = mkdtempSync(join(tmpdir(), "xiaowei-ipa-"));
   try {
     run(nsh, [
@@ -160,7 +160,7 @@ function runIosDevice(nsh, device) {
       "--sign",
       sign,
       "--profile",
-      profile,
+      iosProfilePath(profile),
       "-o",
       directory,
     ]);
@@ -182,11 +182,10 @@ async function main([platform, argument = "", ...extra]) {
   if (!["ios", "android"].includes(platform) || extra.length) {
     throw new Error("用法：just ios [设备 ID | -s] 或 just android [设备 ID、AVD 名称或 -s]");
   }
-  const nsh = nshCommand();
+  const { nsh, tools } = prepareMobile(platform);
   const reselect = argument === "-s";
   const file = join(mobile, `.${platform}-device-id`);
   const target = reselect ? "" : argument.trim() || savedTarget(file);
-  const tools = platform === "android" ? androidTools() : null;
   const options = tools ? connectedAndroid(tools.adb) : iosDevices();
   if (tools && existsSync(tools.emulator)) {
     const names = output(tools.emulator, ["-list-avds"]).split(/\r?\n/).filter(Boolean);
@@ -214,10 +213,6 @@ async function main([platform, argument = "", ...extra]) {
 try {
   await main(process.argv.slice(2));
 } catch (error) {
-  console.error(
-    error.code === "ENOENT" && error.syscall?.includes("nsh")
-      ? "未找到 NSH 0.8.1，请安装后重试。"
-      : error.message,
-  );
+  console.error(error.message);
   process.exitCode = error.status || 1;
 }

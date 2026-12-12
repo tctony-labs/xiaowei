@@ -1,4 +1,4 @@
-/.nsh/
+/build/
 /.ios-device-id
 /.ios-signing.json
 /.android-device-id

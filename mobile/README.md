@@ -8,16 +8,12 @@ iOS 使用 Keychain，Android 使用 Keystore 支撑的加密存储。首次启�
 
 ## 准备
 
-安装 [NSH 0.8.1](https://github.com/longbridge/nsh/releases/tag/v0.8.1)，使 `nsh` 位于 PATH，或设置 `XIAOWEI_NSH_BIN` 指向其二进制。在仓库根执行：
+安装仓库使用的 Node.js、pnpm、just 和 rustup 后，在仓库根运行 `just ios` 或 `just android`。两个入口都会执行 `just prepare`，按需安装当前平台的 Rust 编译目标和 NSH 原生宿主。再次运行时复用已安装的工具。
 
-```sh
-pnpm install --frozen-lockfile
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-```
+NSH 版本由 [nsh.json](nsh.json) 指定。脚本优先使用 `XIAOWEI_NSH_BIN` 指定的可执行文件，然后查找工作区缓存和 PATH。没有匹配版本时，从 [GitHub Releases](https://github.com/longbridge/nsh/releases) 下载 CLI，校验 SHA-256 后安装到 `target/mobile-tools/`。显式指定的路径或版本有误时，修正或取消该变量后再运行。
 
 - iOS 需要 Xcode 与 iOS SDK，最低系统为 iOS 17。真机需启用开发者模式，并使用覆盖应用 ID `com.tctony.xiaowei` 和目标设备的开发描述文件。
-- Android 需要 JDK、SDK Platform 36、Build Tools 和 NDK，最低系统为 Android 8（API 26）。真机需启用 USB 调试。工具从 `ANDROID_HOME`、`ANDROID_SDK_ROOT` 或系统默认 SDK 目录查找。
+- Android 需要 JDK，最低系统为 Android 8（API 26）。脚本从 `ANDROID_HOME`、`ANDROID_SDK_ROOT` 或系统默认目录查找 SDK。缺少 Platform Tools、SDK Platform 36、Build Tools 或 NDK 时，脚本调用 Android SDK Command-line Tools 的 `sdkmanager` 补装，按提示确认许可。真机需启用 USB 调试，模拟器需提前创建 AVD。
 
 iOS 真机签名在本地 `mobile/.ios-signing.json` 设置，文件由 Git 忽略：
 
@@ -45,6 +41,8 @@ iOS 真机由 NSH 打包签名，再由 Xcode 的 `devicectl` 安装与启动。
 Android 使用 `nsh run` 启动 Mac 上的开发服务器，经 `adb reverse` 连接手机上的开发宿主。保持 `just android` 运行，保存 TSX 时 NSH 会重新打包，将变化的模块推送给宿主。未受影响的组件保留状态。修改 Rust 模块时，NSH 重新编译并重启宿主。日志入口见[移动端日志](docs/console-logging.md)。
 
 ## 检查和验收
+
+如果使用自动下载的 NSH，直接调用 `nsh` 时使用仓库根下的 `target/mobile-tools/nsh-v0.8.1/nsh/bin/nsh`。
 
 ```sh
 nsh check mobile

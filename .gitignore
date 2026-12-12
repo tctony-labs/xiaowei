@@ -1,5 +1,6 @@
 node_modules/
 .pnpm-store/
+.nsh/
 target/
 desktop/out/
 desktop/out-test/

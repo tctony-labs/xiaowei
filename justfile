@@ -10,7 +10,8 @@ prepare:
     stamp=".prepare-ts"
     changed=false
     for file in pnpm-lock.yaml pnpm-workspace.yaml package.json \
-        contracts/out/proto-desktop-ts/package.json gateway/ts/package.json gateway/tests/package.json desktop/package.json \
+        contracts/out/proto-desktop-ts/package.json gateway/ts/package.json \
+        gateway/tests/package.json desktop/package.json mobile/package.json \
         packages/*/package.json crates/*/napi/package.json; do
         if [ ! -f "$stamp" ] || [ "$file" -nt "$stamp" ]; then
             changed=true
@@ -180,10 +181,10 @@ clean:
 
 # Run the mobile app on an iOS device or simulator.
 [positional-arguments]
-ios target="":
+ios target="": prepare
     @node scripts/mobile/dev.mjs ios "$1"
 
 # Run the mobile app on an Android device or emulator.
 [positional-arguments]
-android target="":
+android target="": prepare
     @node scripts/mobile/dev.mjs android "$1"
