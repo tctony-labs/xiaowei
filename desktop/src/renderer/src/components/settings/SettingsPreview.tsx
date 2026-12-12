@@ -180,7 +180,6 @@ export function SettingsPreview(props: PreviewProps) {
   );
   const [highlight, setHighlight] = useState(props.highlighted ?? false);
   const [agent, setAgent] = useState<AgentValues>({
-    maxCalls: 50,
     source: props.searchConfigured ? "tavily" : "bing",
     configured: props.searchConfigured ? ["tavily", "brave", "serper"] : [],
   });
@@ -376,7 +375,6 @@ export function SettingsPreview(props: PreviewProps) {
               }));
             }}
             initialEditor={props.initialSearchEditor}
-            highlight={props.highlighted}
             onOpenUrl={(url) => setToast(`打开 ${url}（预览）`)}
           />
         );

@@ -27,7 +27,6 @@ const searchSources = [
   },
 ];
 export interface AgentValues {
-  maxCalls?: number;
   effectiveSource?: string;
   source: string;
   configured: string[];
@@ -39,7 +38,6 @@ export function AgentSettings({
   onSaveKey,
   onOpenUrl,
   initialEditor,
-  highlight = false,
   busy = false,
 }: {
   values: AgentValues;
@@ -48,7 +46,6 @@ export function AgentSettings({
   onSaveKey: (source: string, key: string) => Promise<void>;
   onOpenUrl: (url: string) => void;
   initialEditor?: string;
-  highlight?: boolean;
   busy?: boolean;
 }) {
   const [editor, setEditor] = useState(initialEditor ?? "");
@@ -69,23 +66,6 @@ export function AgentSettings({
   }
   return (
     <SettingsTabLayout title="智能体">
-      {values.maxCalls !== undefined && (
-        <div className={`rounded-xl ${highlight ? "ring-2 ring-primary/60" : ""}`}>
-          <SettingCard>
-            <SettingRow
-              title="单轮工具调用上限"
-              description="一次对话累计调用工具次数达到上限后，强制智能体收尾输出，避免陷入死循环"
-            >
-              <Select
-                value={values.maxCalls}
-                options={[30, 50, 100, 300].map((value) => ({ value, label: `${value} 次` }))}
-                onChange={(maxCalls) => onChange({ ...values, maxCalls })}
-                menuClassName="w-[120px]"
-              />
-            </SettingRow>
-          </SettingCard>
-        </div>
-      )}
       <SettingCard>
         <SettingRow title="网络搜索" description="智能体在调用 WebSearch 工具时使用的搜索源">
           <div className="flex items-center gap-2">

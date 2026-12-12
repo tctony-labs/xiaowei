@@ -100,10 +100,7 @@ impl AgentService {
                     ..Default::default()
                 },
                 tools: crate::tool_registry::context(session)?.tools,
-                limits: domain::RuntimeLimits {
-                    max_gens: Some(51),
-                    max_tool_calls: 50,
-                },
+                limits: domain::RuntimeLimits::default(),
             },
         };
         let run = continued_run(&started, previous, at);

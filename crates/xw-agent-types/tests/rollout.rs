@@ -79,6 +79,17 @@ fn generation_budget_ignores_auxiliary_calls_and_titles_do_not_replace_measureme
 }
 
 #[test]
+fn explicit_tool_limits_in_older_runs_are_still_enforced() {
+    let mut entries = history(FIXTURES[1]);
+    let EntryPayload::RunStarted(run) = &mut entries[3].payload else {
+        panic!("expected a run");
+    };
+    assert_eq!(run.context.limits.max_tool_calls, Some(50));
+    run.context.limits.max_tool_calls = Some(0);
+    assert!(validate_history(&entries).is_err());
+}
+
+#[test]
 fn checkpoints_keep_the_last_conversation_measurement_but_make_it_stale() {
     let entries = history(FIXTURES[3]);
     let budget = ContextBudgetSnapshot::from_entries(&entries).unwrap();

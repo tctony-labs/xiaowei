@@ -1313,34 +1313,40 @@ async fn errors_are_paired_results_and_external_cwd_is_retained_on_delete() {
 }
 
 #[tokio::test]
-async fn tool_limit_settles_run_and_never_executes_call_fifty_one() {
+async fn run_executes_more_than_fifty_tools_and_records_the_final_reply() {
     let root = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
     let call = message(
         &[("Read", r#"{"path":"missing","allow_missing":true}"#)],
         "",
     );
-    let host = Host::new(vec![call; 51]);
+    let mut replies = vec![call; 50];
+    replies.push(message(
+        &[("Write", r#"{"path":"result","contents":"done"}"#)],
+        "",
+    ));
+    replies.push(message(&[], "finished"));
+    let host = Host::new(replies);
     let service = AgentService::open(host.clone(), root.path().into())
         .await
         .unwrap();
-    let session = create(&service, None).await;
+    let session = create(&service, Some(cwd.path().to_str().unwrap().into())).await;
     let result = run(&service, &session).await;
-    assert_eq!(result.status, AgentRunStatus::Failed as i32);
-    assert!(result.error.unwrap().contains("limit"));
-    assert_eq!(host.requests.lock().unwrap().len(), 51);
-    service.close().await.unwrap();
-    let saved = entries(root.path());
+    assert_eq!(result.status, AgentRunStatus::Completed as i32);
+    assert!(result.final_gen_id.is_some());
     assert_eq!(
-        saved
-            .iter()
-            .filter(|e| matches!(e.payload, EntryPayload::ToolIntent(_)))
-            .count(),
-        50
+        std::fs::read_to_string(cwd.path().join("result")).unwrap(),
+        "done"
     );
-    assert!(matches!(
-        saved.last().unwrap().payload,
-        EntryPayload::RunEnd(_)
-    ));
+    assert_eq!(host.requests.lock().unwrap().len(), 52);
+    service.close().await.unwrap();
+
+    let saved = entries(root.path());
+    let EntryPayload::RunEnd(end) = &saved.last().unwrap().payload else {
+        panic!("expected a completed run");
+    };
+    assert_eq!(end.tool_calls_used, 51);
+    assert_eq!(end.status, xw_agent_types::RunStatus::Completed);
 }
 
 #[tokio::test]

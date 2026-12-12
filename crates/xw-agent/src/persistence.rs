@@ -550,10 +550,7 @@ impl Session {
                 ..Default::default()
             },
             tools,
-            limits: domain::RuntimeLimits {
-                max_gens: Some(51),
-                max_tool_calls: 50,
-            },
+            limits: domain::RuntimeLimits::default(),
         };
         let content = crate::input::to_blocks(&request.input);
         let mut block_ids = vec![user_item_id];

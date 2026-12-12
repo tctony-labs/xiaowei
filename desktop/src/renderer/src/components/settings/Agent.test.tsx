@@ -10,6 +10,7 @@ test("TestFailure", async () => {
     <SettingsPreview initialTab="agent" operationFailure />,
   );
   const canvas = within(canvasElement);
+  expect(canvas.queryByText("单轮工具调用上限")).not.toBeInTheDocument();
   await userEvent.click(canvas.getByRole("button", { name: "测试" }));
   await waitFor(() => expect(canvas.getByRole("status")).toHaveTextContent("操作失败"));
 });

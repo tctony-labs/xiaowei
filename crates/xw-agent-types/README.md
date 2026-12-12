@@ -8,6 +8,8 @@
 
 首条 SessionHeader 保存版本、会话身份、创建时间及可选 cwd，第二条 Meta 保存初始模型选择；后续外层只保存 entry_id、timestamp_ms、payload，sequence 按文件顺序恢复。Meta 配置变化时追加，标题／归档管理在 SQLite；RunStarted 嵌入必要 RunContext，对话 Gen 继承，辅助 Gen 自带配置。通常省略未知可选值，实际结束时间未知等情况显式 null；未知字段、重复键、非法对象形状及未知 variant 严格拒绝。未知首条版本返回 UnsupportedVersion，嵌套 JSON 字符串、模型来源、签名、用量和单调耗时保留原值。 [v2 编解码](src/format.rs) · [历史样例](tests/fixtures/v2/)
 
+对话 Run 的 `limits.max_gens` 和 `limits.max_tool_calls` 均可省略，省略表示对应次数不限。回放时仍按旧记录中的显式上限校验。工具调用次数由已提交的工具意图重建。
+
 生产依赖只有 serde／JSON、UUID 和安全错误支持。LLM PB 全字段转换及往返测试由 `xiaowei-agent` 提供；本包不依赖 contracts、ModelSettings、Storage、Gateway 或 napi。
 
 `SystemContext` 保存具名指令片段与工具声明，`SystemContextUpdate` 区分完整基线和非空增量，作为独立的 `EntryPayload::SystemContext` 入盘。同名工具替换须移除旧定义并加入新定义；指令片段按名称更新或删除。`apply` 只返回候选状态，不执行提交。历史校验拒绝无基线增量、重复基线、无效移除、无变化增量，以及模型生成中或工具结果尚未闭合时的更新。`Compacted.system_context` 在检查点中保存当前完整基线；已有同步状态时不得缺失或改变其内容，既有无系统记录的历史仍可读。模型请求使用 `AgentMessage::SystemContext { update }` 投影这些独立记录；它不是可持久化的普通 Message。

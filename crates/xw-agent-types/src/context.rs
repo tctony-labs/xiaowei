@@ -81,12 +81,13 @@ pub struct ToolDeclaration {
     pub constrained_sampling_json: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeLimits {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_gens: Option<u32>,
-    pub max_tool_calls: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tool_calls: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -108,7 +108,7 @@ impl ToolContext for ExecutionContext {
                 tools: vec![],
                 limits: domain::RuntimeLimits {
                     max_gens: Some(1),
-                    max_tool_calls: 0,
+                    max_tool_calls: Some(0),
                 },
             };
             self.commit(

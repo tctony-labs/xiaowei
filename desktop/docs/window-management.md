@@ -8,6 +8,12 @@
 
 正式包使用 `tray.png`，开发态使用它的水平镜像 `tray-dev.png`。两者的 16 px 与 32 px Retina 模板图位于 [`resources/logo-sizes/`](../resources/logo-sizes/)。
 
+## 设置窗口
+
+[设置窗口](../src/main/windows/settings.ts)打开前先确定目标显示器。优先使用当前聚焦窗口所在的屏幕，没有聚焦窗口时使用鼠标所在的屏幕。新窗口以 800 × 600 在可用区域居中，macOS 使用原生标题栏按钮。再次打开会恢复并聚焦已有窗口，同屏保留拖动位置，跨屏按当前尺寸重新居中。
+
+[设置页](../src/renderer/src/components/settings/SettingsPage.tsx)先订阅 Settings 变更再读取快照。通用设置、快捷键和剪贴板设置保存失败时显示错误并重新读取已提交的值。系统操作与存储的顺序见 [Settings 与业务 DAO](../../crates/xw-storage/docs/database.md#settings-与业务-dao)。账号、模型与对话归档各自通过对应服务读取和更新。
+
 ## Dock 显隐与轮换
 
 - macOS Dock 图标只计入普通窗口和 [Sparkle 原生更新窗口](macos-updates.md#客户端更新行为)。目前普通窗口只有设置窗口。搜索、剪贴板和 Quick Chat 共用 Launcher，三种模式均排除在 Dock 显隐和窗口轮换之外。

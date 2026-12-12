@@ -796,6 +796,11 @@ async fn continue_consumes_the_original_input_once_and_reuses_the_checkpoint() {
     assert_eq!(last.matches("input accepted before compression").count(), 1);
     let entries = journal(root.path(), &id);
     assert_eq!(checkpoints(&entries).len(), 1);
+    for entry in &entries {
+        if let EntryPayload::RunStarted(run) = &entry.payload {
+            assert_eq!(run.context.limits, domain::RuntimeLimits::default());
+        }
+    }
     let input_id = before_turn.input_id.parse().unwrap();
     assert_eq!(
         entries

@@ -1691,7 +1691,9 @@ impl<'a> History<'a> {
                 )?;
                 let limits = &run.context.limits;
                 value(
-                    end.tool_calls_used <= limits.max_tool_calls,
+                    limits
+                        .max_tool_calls
+                        .is_none_or(|limit| end.tool_calls_used <= limit),
                     "tool_calls_used",
                 )?;
                 if end.status == RunStatus::Completed {

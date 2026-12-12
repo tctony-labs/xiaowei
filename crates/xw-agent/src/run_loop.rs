@@ -370,20 +370,11 @@ async fn drive(
         if storage_failed {
             return Err(AgentError::Persistence);
         }
-        let calls = outcome.message.as_ref().map_or(0, |message| {
-            message
-                .content
-                .iter()
-                .filter(|block| matches!(block, domain::ContentBlock::ToolCall { .. }))
-                .count()
-        });
-        if display_failed || calls > (50 - used) as usize {
+        if display_failed {
             outcome.status = RunStatus::Failed;
-            outcome.error = Some(crate::GenerationError::Failed(if display_failed {
-                "display history budget exceeded".into()
-            } else {
-                "tool call limit exceeded (50 per Run)".into()
-            }));
+            outcome.error = Some(crate::GenerationError::Failed(
+                "display history budget exceeded".into(),
+            ));
             outcome.partial = outcome
                 .message
                 .take()
@@ -469,6 +460,7 @@ async fn drive(
         let mut status = outcome.status;
         let mut error = outcome.error.as_ref().map(ToString::to_string);
         let mut loaded_skill = false;
+        let used_before_turn = used;
         if status == RunStatus::Completed {
             for (index, block) in final_blocks.iter().enumerate() {
                 let domain::ContentBlock::ToolCall {
@@ -770,7 +762,7 @@ async fn drive(
             status = RunStatus::Failed;
             error = Some("model history budget exceeded".into());
         }
-        let more = calls > 0 && status == RunStatus::Completed;
+        let more = used > used_before_turn && status == RunStatus::Completed;
         settle_turn(
             shared,
             request,
