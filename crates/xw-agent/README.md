@@ -33,6 +33,8 @@ cargo clippy --no-deps -p xw-agent --all-targets --locked -- -D warnings
 
 有 cwd 的会话同时提供固定 schema 的 `Skill` 工具。每个新 Run 在阻塞池扫描 `<root>/skills/` 和 `<cwd>/.xiaowei/skills/`，固定本 Run 的名称、简介和正文，项目级同名技能优先。用户级目录沿用宿主传入的 Agent 根目录，desktop 默认 `~/.xiaowei/skills/` 并遵循已有 `XIAOWEI_AGENT_HOME` 覆盖；纯内存服务没有用户级根目录。技能目录与正文更新从下一 Run 生效，不需要文件监听。
 
+宿主在装配时可注册内置技能。会话将内置技能合入同一个快照，同名时采用宿主注册的技能。
+
 模型先看到 `skills.catalog` 简介目录，只有实际调用 Skill 才加载正文。成功工具结果提交后更新内存指令，在该次模型回复的全部工具结果闭合后，通过已有 SystemContext 提交 `skill.body.<name>`，随后才开始下一次生成；重复加载不重复提交正文。下一 Run 更新已加载且仍存在的技能正文，删除则撤销其指令；删除后重新出现的技能需要再次加载。重开从已提交上下文及成功工具结果恢复加载状态，不自动调用工具。结果或上下文提交失败停止 Run；仅有未结算意图的 Skill 在恢复时取消，已提交加载可在下一 Run 重建，不自动重新生成。Skill 不改变工具集合、已有授权或沙箱，slash command 主动入口另行实施。
 
 宿主通过 `set_tools(Vec<ToolRegistration>)` 或 `update_tool(id, Arc<dyn AgentTool>)` 更新默认外部工具集；重复注册 ID、模型工具名或规则名校验失败时保留原集合。CreateSession 在幂等检查后捕获声明、规则和执行器的完整快照，尚未首次发送的会话也保持原绑定。默认集合更新只影响当前进程之后创建／加载的 session；重启恢复按当前默认集合重新绑定，再走既有系统上下文增量与 provider 能力校验。外部工具不依赖 cwd，内置文件／进程工具继续要求 cwd。

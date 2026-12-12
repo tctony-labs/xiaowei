@@ -1,4 +1,5 @@
 import { hostname } from "node:os";
+import { join } from "node:path";
 import { create } from "@bufbuild/protobuf";
 import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { app, BrowserWindow, ipcMain, protocol } from "electron";
@@ -133,7 +134,11 @@ export async function createApplicationGateway(
       "settings",
       database.createSettingsGatewayEndpoint(actions.platform),
     );
-    agent = await Agent.open(agentDirectory);
+    const inspectCli =
+      app.isPackaged && process.platform === "darwin"
+        ? join(process.resourcesPath, "bin", "xiaowei-inspect")
+        : undefined;
+    agent = await Agent.open(agentDirectory, inspectCli);
     agentEndpoint = await attachRustNapi(host, "agent", agent.createGatewayEndpoint());
     search = await attachRustNapi(host, "search", createSearchGatewayEndpoint(actions.development));
     history = await ClipboardHistory.open(directory, () => {}, app.getPath("temp"));

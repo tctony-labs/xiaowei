@@ -77,19 +77,22 @@ impl AgentService {
             .as_ref()
             .map(|store| store.root().to_path_buf());
         let snapshots = if cwd.is_some() || user_root.is_some() {
+            let builtin_skills = self.builtin_skills.clone();
             let runtime = tokio::runtime::Handle::try_current()
                 .map_err(|_| AgentError::ExecutionUnavailable)?;
             runtime
                 .spawn_blocking(move || {
                     let cwd = cwd.as_deref().map(std::path::Path::new);
                     let skills = if cwd.is_some() {
-                        xw_agent_runtime::tools::skill::snapshot(
+                        let mut skills = xw_agent_runtime::tools::skill::snapshot(
                             user_root
                                 .as_ref()
                                 .map(|root| root.join("skills"))
                                 .as_deref(),
                             cwd,
-                        )
+                        );
+                        skills.extend(builtin_skills);
+                        skills
                     } else {
                         Default::default()
                     };

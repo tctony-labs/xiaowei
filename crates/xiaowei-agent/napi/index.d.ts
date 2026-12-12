@@ -11,7 +11,7 @@ export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-was
 
 export declare class Agent {
   static create(): Agent
-  static open(root: string): Promise<Agent>
+  static open(root: string, inspectCli?: string | undefined | null): Promise<Agent>
   createGatewayEndpoint(): GatewayEndpoint
   close(): Promise<void>
 }

@@ -119,7 +119,7 @@ fn scan(directory: &Path, skills: &mut SkillSnapshot) {
     }
 }
 
-fn parse(content: &str, directory: &Path) -> Result<SkillEntry, &'static str> {
+pub fn parse(content: &str, directory: &Path) -> Result<SkillEntry, &'static str> {
     let trimmed = content.trim();
     let after_open = trimmed
         .strip_prefix("---\n")
