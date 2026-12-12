@@ -1,6 +1,12 @@
 # Gateway
 
-Gateway 提供环境无关的 TS host／client、Rust registry、Protobuf typed 绑定、响应流和事件，以及 TS ↔ Rust napi、Worker MessagePort和 Electron IPC 通信适配层。业务消息由 [contracts](../contracts/README.md) 定义，具体 owner 由宿主装配。
+Gateway 是通用的模块通信机制，提供 TS host／client、Rust registry、Protobuf 类型化绑定、响应流和事件。业务消息由 [contracts](../contracts/README.md) 定义，具体 owner 由宿主装配。
+
+## 依赖方向
+
+**桌面 App 依赖 Gateway，Gateway 的运行时代码不依赖小微桌面端的任何组件。** Gateway 核心独立于宿主环境。各宿主按需选择适配器，例如通过 Node-API 接入 Rust 模块、通过 MessagePort 接入 Worker，或通过 Electron IPC 连接主进程和渲染进程。
+
+桌面集成测试会加载桌面组件，业务绑定生成工具会读取桌面契约。这些开发期依赖不进入 Gateway 核心的运行时依赖链。
 
 ## 工程入口
 

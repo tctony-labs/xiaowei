@@ -171,6 +171,8 @@ HTTP／WebSocket 接入层负责协议适配，账号规则在 `server/internal/
 
 ## Current work
 
+[Super Agent](2026-11-30-super-agent.md#current-work) 跟踪无工具对话方案的评审和后续联调。本事项承接可复用的认证、HTTP／WS、数据库迁移与单机交付能力。助手需要扩展通用能力时，在这里记录受影响的边界和回归证据，保留现有邮箱版本顺序。
+
 切片 06（WebSocket 接口接入）与 06B（统一服务端 API）的原交付已完成代码、文档、自动回归及本地客户端验收。06B 的后续调整也已完成：`common.proto` 使用 `api.no_login` 布尔选项，未声明时默认要求登录；未指定 transport 时优先使用当前会话可调用该方法的 WS，不可用时在发送前选择 HTTP，已发出的 WS 请求不经 HTTP 重放。2026-10-25 按用户重新确认的边界收敛服务端协议实现及其自动回归已完成；客户端迁移清理与契约重组于 2026-10-26 完成 Hermes 现场恢复及切服验收，验证结果与旧服务端的兼容限制见 Outcome 和原迁移方案。
 
 [xwapi](../../../docs/xwapi.md)、[HTTP](../../../server/docs/http.md) 与 [WebSocket](../../../server/docs/websocket.md) 说明已按 proto 和统一约定收敛，分别承载寻址／客户端边界、HTTP 接入及 WS 生命周期；不再重复维护 API 清单。根 AGENTS 已增加修改客户端与服务器接口前阅读 xwapi 文档的入口。
