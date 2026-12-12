@@ -133,7 +133,7 @@ docker compose --project-name xiaowei --env-file config/.env --file compose.yaml
 docker network inspect xiaowei_default --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'
 ```
 
-Nginx 模板将 `/api/` 下的统一 POST 接口及 WS 升级原样转发给 Go，其余路径暂时返回空的 HTTP 200，作为前台页面接入前的占位。HTTP 入口仍重定向到 HTTPS。
+HTTP 入口以 308 重定向到 HTTPS。HTTPS 下，Nginx 将 `/api` 以 301 重定向到 `/api/`，将 `/api/` 下的统一 POST 接口及 WS 升级原样转发给 Go。根路径 `/` 和其他未匹配的路径由 Nginx 直接返回 404。
 
 Nginx 模板使用 `proxy_set_header X-Real-IP $remote_addr` 覆盖外部输入，服务端仅在 TCP 来源匹配配置时采用这个单 IP。X-Forwarded-For 不参与限流，不解析多级代理链。配置后重建 server，确认启动日志包含 `trusted reverse proxies configured`；没有代理时保持空列表。来源与限流规则见 [限流文档](rate-limiting.md#计数与来源)。
 
