@@ -32,6 +32,23 @@ export function positionLauncher(window: BrowserWindow, workArea: Rectangle): vo
   );
 }
 
+export type WindowSpaceState = {
+  onActiveSpace: boolean;
+  canJoinAllSpaces: boolean;
+  windowNumber: number;
+  collectionBehavior: number;
+};
+
+export type LauncherSpaceBridge = {
+  readState(window: BrowserWindow): WindowSpaceState;
+  setCanJoinAllSpaces(window: BrowserWindow, enabled: boolean): void;
+};
+
+export type LauncherSpaceRecoveryResult = {
+  status: "active" | "skipped" | "recovered" | "failed";
+  state?: WindowSpaceState;
+};
+
 export function configureLauncherWorkspaces(
   window: BrowserWindow,
   platform = process.platform,
@@ -40,6 +57,98 @@ export function configureLauncherWorkspaces(
   if (platform === "darwin") {
     window.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true });
   }
+}
+
+export function isLauncherOffActiveSpace(
+  window: BrowserWindow | undefined,
+  spaces?: LauncherSpaceBridge,
+  platform = process.platform,
+): boolean {
+  if (platform !== "darwin" || !window || window.isDestroyed() || !spaces) return false;
+  try {
+    return !spaces.readState(window).onActiveSpace;
+  } catch (error) {
+    console.warn("Failed to inspect Launcher Space state", error);
+    return false;
+  }
+}
+
+export async function ensureLauncherOnActiveSpace(
+  window: BrowserWindow | undefined,
+  spaces?: LauncherSpaceBridge,
+  options?: {
+    platform?: NodeJS.Platform;
+    clearDelayMs?: number;
+    pollIntervalMs?: number;
+    settleTimeoutMs?: number;
+    wait?: (ms: number) => Promise<void>;
+  },
+): Promise<LauncherSpaceRecoveryResult> {
+  const platform = options?.platform ?? process.platform;
+  if (platform !== "darwin" || !window || window.isDestroyed() || !spaces) {
+    return { status: "skipped" };
+  }
+
+  const wait = options?.wait ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const clearDelayMs = options?.clearDelayMs ?? 30;
+  const pollIntervalMs = options?.pollIntervalMs ?? 25;
+  const settleTimeoutMs = options?.settleTimeoutMs ?? 150;
+
+  let state: WindowSpaceState;
+  try {
+    state = spaces.readState(window);
+  } catch (error) {
+    console.warn("Failed to inspect Launcher Space state", error);
+    return { status: "skipped" };
+  }
+
+  if (state.onActiveSpace) return { status: "active", state };
+
+  console.warn("Launcher window is off active Space", {
+    windowId: window.id,
+    windowNumber: state.windowNumber,
+    canJoinAllSpaces: state.canJoinAllSpaces,
+    collectionBehavior: state.collectionBehavior,
+  });
+
+  try {
+    if (state.canJoinAllSpaces) {
+      spaces.setCanJoinAllSpaces(window, false);
+      await wait(clearDelayMs);
+      if (window.isDestroyed()) return { status: "skipped" };
+    }
+
+    spaces.setCanJoinAllSpaces(window, true);
+
+    let elapsed = 0;
+    while (elapsed < settleTimeoutMs) {
+      await wait(pollIntervalMs);
+      elapsed += pollIntervalMs;
+      if (window.isDestroyed()) return { status: "skipped" };
+
+      state = spaces.readState(window);
+      if (state.onActiveSpace) {
+        console.info("Recovered Launcher cross-Space membership", {
+          windowId: window.id,
+          windowNumber: state.windowNumber,
+          collectionBehavior: state.collectionBehavior,
+          elapsedMs: elapsed,
+        });
+        return { status: "recovered", state };
+      }
+    }
+  } catch (error) {
+    console.warn("Failed to refresh Launcher cross-Space behavior", error);
+    return { status: "failed", state };
+  }
+
+  console.warn("Launcher window remained off active Space after refresh", {
+    windowId: window.id,
+    windowNumber: state.windowNumber,
+    canJoinAllSpaces: state.canJoinAllSpaces,
+    collectionBehavior: state.collectionBehavior,
+  });
+  return { status: "failed", state };
 }
 
 export function showLauncherWindow(
@@ -69,8 +178,8 @@ export function showLauncherWindow(
       );
     }
   }
-  // Preserve manual dragging when the cursor remains on the same display.
-  // Reveal on the active Space before app activation can restore its previous Space.
+
+  // Reveal on the active Space before app activation can restore a previous Space.
   if (platform === "darwin") window.showInactive();
   else window.show();
   focus();

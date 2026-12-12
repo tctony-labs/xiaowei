@@ -1,7 +1,10 @@
 //! Explicitly owned focus snapshots; no process-global focus history.
 
 #[cfg(target_os = "macos")]
-pub use crate::macos::focus::{frontmost_process, FocusSnapshot};
+pub use crate::macos::focus::{
+    frontmost_process, set_window_can_join_all_spaces, window_space_state, FocusSnapshot,
+    WindowSpaceState,
+};
 
 #[cfg(not(target_os = "macos"))]
 pub fn frontmost_process() -> Option<u32> {

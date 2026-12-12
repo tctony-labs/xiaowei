@@ -3,6 +3,8 @@ import { test } from "node:test";
 import {
   activateLauncherShortcut,
   configureLauncherWorkspaces,
+  ensureLauncherOnActiveSpace,
+  isLauncherOffActiveSpace,
   positionLauncher,
   showLauncherWindow,
 } from "../src/main/windows/launcher-shortcuts.ts";
@@ -180,7 +182,7 @@ test("invoking the launcher follows the cursor to another display before showing
   }
 });
 
-test("macOS configures all-Space visibility once before repeated launcher activation", () => {
+test("macOS configures all-Space visibility once and reveals with showInactive before focus", () => {
   const calls = [];
   const workArea = { x: 0, y: 25, width: 1440, height: 875 };
   const window = {
@@ -198,14 +200,163 @@ test("macOS configures all-Space visibility once before repeated launcher activa
   };
 
   configureLauncherWorkspaces(window, "darwin");
-  for (let invocation = 0; invocation < 4; invocation++) {
+  for (let invocation = 0; invocation < 2; invocation++) {
     showLauncherWindow(window, screen, "darwin");
   }
 
   assert.deepEqual(calls, [
     ["all-workspaces", true, { skipTransformProcessType: true }],
-    ...Array.from({ length: 4 }, () => [["show-inactive"], ["focus"]]).flat(),
+    ["show-inactive"],
+    ["focus"],
+    ["show-inactive"],
+    ["focus"],
   ]);
+});
+
+test("ensureLauncherOnActiveSpace skips toggles when already on the active Space", async () => {
+  const calls = [];
+  const window = { id: 1, isDestroyed: () => false };
+  const result = await ensureLauncherOnActiveSpace(
+    window,
+    {
+      readState: () => ({
+        onActiveSpace: true,
+        canJoinAllSpaces: true,
+        windowNumber: 125813,
+        collectionBehavior: 0x101,
+      }),
+      setCanJoinAllSpaces: (_w, enabled) => calls.push(["set", enabled]),
+    },
+    {
+      platform: "darwin",
+      wait: async (ms) => {
+        calls.push(["wait", ms]);
+      },
+    },
+  );
+
+  assert.equal(result.status, "active");
+  assert.deepEqual(calls, []);
+});
+
+test("ensureLauncherOnActiveSpace clears, waits, reapplies, and confirms active Space", async () => {
+  const calls = [];
+  let pollCount = 0;
+  let onActive = false;
+  const window = { id: 1, isDestroyed: () => false };
+  const result = await ensureLauncherOnActiveSpace(
+    window,
+    {
+      readState: () => ({
+        onActiveSpace: onActive,
+        canJoinAllSpaces: true,
+        windowNumber: 125813,
+        collectionBehavior: 0x101,
+      }),
+      setCanJoinAllSpaces: (_w, enabled) => {
+        calls.push(["set", enabled]);
+      },
+    },
+    {
+      platform: "darwin",
+      clearDelayMs: 30,
+      pollIntervalMs: 25,
+      settleTimeoutMs: 100,
+      wait: async (ms) => {
+        calls.push(["wait", ms]);
+        if (ms === 25) {
+          pollCount++;
+          if (pollCount === 2) onActive = true;
+        }
+      },
+    },
+  );
+
+  assert.equal(result.status, "recovered");
+  assert.deepEqual(calls, [
+    ["set", false],
+    ["wait", 30],
+    ["set", true],
+    ["wait", 25],
+    ["wait", 25],
+  ]);
+});
+
+test("ensureLauncherOnActiveSpace reports failure when window remains off active Space", async () => {
+  const calls = [];
+  const window = { id: 1, isDestroyed: () => false };
+  const result = await ensureLauncherOnActiveSpace(
+    window,
+    {
+      readState: () => ({
+        onActiveSpace: false,
+        canJoinAllSpaces: true,
+        windowNumber: 125813,
+        collectionBehavior: 0x101,
+      }),
+      setCanJoinAllSpaces: (_w, enabled) => calls.push(["set", enabled]),
+    },
+    {
+      platform: "darwin",
+      clearDelayMs: 30,
+      pollIntervalMs: 25,
+      settleTimeoutMs: 50,
+      wait: async (ms) => {
+        calls.push(["wait", ms]);
+      },
+    },
+  );
+
+  assert.equal(result.status, "failed");
+  assert.equal(result.state?.windowNumber, 125813);
+  assert.deepEqual(calls, [
+    ["set", false],
+    ["wait", 30],
+    ["set", true],
+    ["wait", 25],
+    ["wait", 25],
+  ]);
+});
+
+test("ensureLauncherOnActiveSpace and isLauncherOffActiveSpace handle errors and non-macOS safely", async () => {
+  const active = { id: 1, isDestroyed: () => false };
+  const destroyed = { id: 2, isDestroyed: () => true };
+  const failingBridge = {
+    readState: () => {
+      throw new Error("window content view missing");
+    },
+    setCanJoinAllSpaces: () => {},
+  };
+
+  assert.equal(
+    (await ensureLauncherOnActiveSpace(active, failingBridge, { platform: "linux" })).status,
+    "skipped",
+  );
+  assert.equal(
+    (await ensureLauncherOnActiveSpace(destroyed, failingBridge, { platform: "darwin" })).status,
+    "skipped",
+  );
+  assert.equal(
+    (await ensureLauncherOnActiveSpace(active, failingBridge, { platform: "darwin" })).status,
+    "skipped",
+  );
+  assert.equal(isLauncherOffActiveSpace(active, failingBridge, "darwin"), false);
+  assert.equal(
+    isLauncherOffActiveSpace(
+      active,
+      {
+        readState: () => ({
+          onActiveSpace: false,
+          canJoinAllSpaces: true,
+          windowNumber: 1,
+          collectionBehavior: 0x101,
+        }),
+        setCanJoinAllSpaces: () => {},
+      },
+      "darwin",
+    ),
+    true,
+  );
 });
 
 test("other platforms do not configure macOS workspaces", () => {
@@ -235,13 +386,15 @@ test("other platforms show and focus the launcher normally", () => {
   assert.deepEqual(calls, ["show", "focus", "show", "focus"]);
 });
 
-test("macOS reveals a hidden launcher on the active Space before activating the app", () => {
+test("macOS recovers a hidden launcher registered on a previous Space before activation", async () => {
   let activeSpace = 1;
   let windowSpace = 3;
   let visible = false;
   let focused = false;
+  let canJoinAllSpaces = true;
   const workArea = { x: 0, y: 25, width: 1440, height: 875 };
   const window = {
+    id: 1,
     isDestroyed: () => false,
     getBounds: () => ({ x: 320, y: 156, width: 800, height: 71 }),
     show() {
@@ -250,7 +403,6 @@ test("macOS reveals a hidden launcher on the active Space before activating the 
       visible = true;
     },
     showInactive() {
-      windowSpace = activeSpace;
       visible = true;
     },
     focus() {
@@ -268,6 +420,28 @@ test("macOS reveals a hidden launcher on the active Space before activating the 
     activeSpace = space;
     visible = false;
     focused = false;
+
+    const recovery = await ensureLauncherOnActiveSpace(
+      window,
+      {
+        readState: () => ({
+          onActiveSpace: windowSpace === activeSpace,
+          canJoinAllSpaces,
+          windowNumber: 125813,
+          collectionBehavior: canJoinAllSpaces ? 0x101 : 0x100,
+        }),
+        setCanJoinAllSpaces: (_w, enabled) => {
+          assert.equal(visible, false);
+          canJoinAllSpaces = enabled;
+          if (enabled) windowSpace = activeSpace;
+        },
+      },
+      {
+        platform: "darwin",
+        wait: async () => {},
+      },
+    );
+    assert.equal(recovery.status, "recovered");
 
     showLauncherWindow(window, screen, "darwin");
 

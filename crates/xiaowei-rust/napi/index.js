@@ -795,4 +795,6 @@ module.exports.recordUsage = nativeBinding.recordUsage
 module.exports.requestAccessibilityPermission = nativeBinding.requestAccessibilityPermission
 module.exports.search = nativeBinding.search
 module.exports.sendPasteShortcut = nativeBinding.sendPasteShortcut
+module.exports.setWindowCanJoinAllSpaces = nativeBinding.setWindowCanJoinAllSpaces
 module.exports.toggleSystemTheme = nativeBinding.toggleSystemTheme
+module.exports.windowSpaceState = nativeBinding.windowSpaceState

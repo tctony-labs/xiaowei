@@ -1,6 +1,10 @@
 use core_foundation::{base::TCFType, string::CFString};
 use objc2::rc::{autoreleasepool, Retained};
-use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
+use objc2::{msg_send, ClassType, MainThreadMarker};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationOptions, NSRunningApplication, NSWindow,
+    NSWindowCollectionBehavior, NSWorkspace,
+};
 use std::ffi::c_void;
 use std::ptr;
 
@@ -68,6 +72,63 @@ pub fn frontmost_process() -> Option<u32> {
         NSWorkspace::sharedWorkspace()
             .frontmostApplication()
             .map(|application| application.processIdentifier() as u32)
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowSpaceState {
+    pub on_active_space: bool,
+    pub can_join_all_spaces: bool,
+    pub window_number: i64,
+    pub collection_behavior: u64,
+}
+
+fn find_window(
+    main: MainThreadMarker,
+    content_view: usize,
+) -> Result<Retained<NSWindow>, &'static str> {
+    let windows = NSApplication::sharedApplication(main).windows();
+    windows
+        .iter()
+        .find(|window| {
+            window
+                .contentView()
+                .is_some_and(|view| Retained::as_ptr(&view) as usize == content_view)
+        })
+        .ok_or("Window content view is no longer attached")
+}
+
+pub fn window_space_state(content_view: usize) -> Result<WindowSpaceState, &'static str> {
+    let main = MainThreadMarker::new().ok_or("Window Spaces require the macOS main thread")?;
+    autoreleasepool(|_| {
+        let window = find_window(main, content_view)?;
+        let behavior = window.collectionBehavior();
+        Ok(WindowSpaceState {
+            on_active_space: window.isOnActiveSpace(),
+            can_join_all_spaces: behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces),
+            window_number: window.windowNumber() as i64,
+            collection_behavior: behavior.0 as u64,
+        })
+    })
+}
+
+pub fn set_window_can_join_all_spaces(
+    content_view: usize,
+    enabled: bool,
+) -> Result<(), &'static str> {
+    let main = MainThreadMarker::new().ok_or("Window Spaces require the macOS main thread")?;
+    autoreleasepool(|_| {
+        let window = find_window(main, content_view)?;
+        let behavior = window.collectionBehavior();
+
+        if enabled {
+            window.setCollectionBehavior(behavior | NSWindowCollectionBehavior::CanJoinAllSpaces);
+        } else {
+            // The panel override always adds CanJoinAllSpaces. Use AppKit's setter to clear it.
+            let local = behavior - NSWindowCollectionBehavior::CanJoinAllSpaces;
+            unsafe { msg_send![super(&*window, NSWindow::class()), setCollectionBehavior: local] }
+        }
+        Ok(())
     })
 }
 

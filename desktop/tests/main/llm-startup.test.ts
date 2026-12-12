@@ -64,6 +64,13 @@ mock.module(require.resolve("xiaowei-rust"), {
   exports: {
     initializeLogging: noop,
     initializeSearch: async () => {},
+    windowSpaceState: () => ({
+      onActiveSpace: true,
+      canJoinAllSpaces: true,
+      windowNumber: 0,
+      collectionBehavior: 0,
+    }),
+    setWindowCanJoinAllSpaces: () => {},
     SparkleUpdater: {
       open() {
         if (!localPackage) throw new Error("Development must not initialize Sparkle");

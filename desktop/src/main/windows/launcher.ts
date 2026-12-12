@@ -5,6 +5,9 @@ import type { createFocusSession } from "./focus-session";
 import {
   activateLauncherShortcut,
   configureLauncherWorkspaces,
+  ensureLauncherOnActiveSpace,
+  isLauncherOffActiveSpace,
+  type LauncherSpaceBridge,
   positionLauncher,
   showLauncherWindow,
 } from "./launcher-shortcuts";
@@ -16,6 +19,7 @@ export function createLauncherWindow(options: {
   opened(window: BrowserWindow, mode: LauncherMode): void;
   pinChanged?(window: BrowserWindow, pinned: boolean): void;
   focus?: ReturnType<typeof createFocusSession>;
+  spaces?: LauncherSpaceBridge;
 }) {
   let launcher: BrowserWindow | undefined;
   let launcherMode: LauncherMode = "search";
@@ -41,7 +45,11 @@ export function createLauncherWindow(options: {
     if (launcherMode === mode) return;
     launcherMode = mode;
     if (mode === "quick-chat" && launcher && !launcher.isDestroyed() && launcher.isVisible()) {
-      focusLauncher();
+      if (isLauncherOffActiveSpace(launcher, options.spaces)) {
+        showLauncher();
+      } else {
+        focusLauncher();
+      }
     }
   }
 
@@ -97,15 +105,42 @@ export function createLauncherWindow(options: {
     }
     if (quitting || pendingShow || !launcher || launcher.isDestroyed()) return;
     if (launcher.isVisible()) {
-      if (!launcher.isFocused()) focusLauncher();
-      return;
+      if (launcher.isFocused()) return;
+      if (!isLauncherOffActiveSpace(launcher, options.spaces)) {
+        focusLauncher();
+        return;
+      }
+      launcher.hide();
     }
-    generation++;
+    const showGeneration = ++generation;
     pendingShow = (async () => {
       if (options.focus && !(await options.focus.begin())) return;
-      if (!quitting) showLauncherWindow(launcher, screen, process.platform, focusLauncher);
+      if (quitting || showGeneration !== generation) return;
+
+      const recovery = await ensureLauncherOnActiveSpace(launcher, options.spaces);
+      if (quitting || showGeneration !== generation) return;
+
+      if (recovery.status === "failed") {
+        console.warn("Recreating Launcher window after Space recovery failure", {
+          windowId: launcher?.id,
+          windowNumber: recovery.state?.windowNumber,
+        });
+        await recreateWindow();
+        if (quitting || showGeneration !== generation || !launcher || launcher.isDestroyed()) {
+          return;
+        }
+        options.opened(launcher, launcherMode);
+        if (launcherPinned) options.pinChanged?.(launcher, launcherPinned);
+      }
+
+      if (!quitting && showGeneration === generation) {
+        showLauncherWindow(launcher, screen, process.platform, focusLauncher);
+      }
     })()
-      .catch((error: unknown) => console.error("Launcher focus capture failed", error))
+      .catch((error: unknown) => {
+        options.focus?.abandon();
+        console.error("Launcher presentation failed", error);
+      })
       .finally(() => {
         pendingShow = undefined;
       });
@@ -117,10 +152,12 @@ export function createLauncherWindow(options: {
     positionLauncher(launcher, workArea);
   }
 
-  async function createWindow(): Promise<void> {
+  async function createWindow(recreate = false): Promise<void> {
+    const previous = recreate ? launcher : undefined;
+    const height = launcherMode === "search" ? 71 : 580;
     const window = new BrowserWindow({
       width: 800,
-      height: 71,
+      height,
       frame: false,
       resizable: false,
       maximizable: false,
@@ -142,18 +179,31 @@ export function createLauncherWindow(options: {
       },
     });
     configureLauncherWorkspaces(window);
+    ready = false;
     launcher = window;
     options.register(window);
-    window.once("ready-to-show", () => {
-      ready = true;
-      resetLauncherPosition();
-      if (requestedMode !== undefined) openLauncherMode(requestedMode);
-      else if (requestedShow || process.platform !== "darwin") showLauncher();
-      requestedMode = undefined;
-      requestedShow = false;
+    if (previous && !previous.isDestroyed()) previous.destroy();
+
+    const readyToShow = new Promise<void>((resolve) => {
+      window.once("ready-to-show", () => {
+        if (window !== launcher) {
+          resolve();
+          return;
+        }
+        ready = true;
+        resetLauncherPosition();
+        if (!recreate) {
+          if (requestedMode !== undefined) openLauncherMode(requestedMode);
+          else if (requestedShow || process.platform !== "darwin") showLauncher();
+          requestedMode = undefined;
+          requestedShow = false;
+        }
+        resolve();
+      });
     });
+
     window.on("blur", () => {
-      if (restoring || window.webContents.isDevToolsOpened()) return;
+      if (window !== launcher || restoring || window.webContents.isDevToolsOpened()) return;
 
       // macOS main-window changes can emit blur while a floating window stays key.
       const focused = window.isFocused();
@@ -169,6 +219,7 @@ export function createLauncherWindow(options: {
       if (!retained) void dismiss(false);
     });
     window.on("close", (event) => {
+      if (window !== launcher) return;
       if (!quitting) {
         event.preventDefault();
         void dismiss(true).catch((error) => console.error("Focus restore failed", error));
@@ -181,11 +232,16 @@ export function createLauncherWindow(options: {
       } else {
         await window.loadFile(join(options.moduleDir, "../renderer/index.html"));
       }
+      if (recreate && !window.isDestroyed()) await readyToShow;
     } catch (error) {
       // Reloading or closing the window can cancel an in-progress navigation.
       if (error instanceof Error && "code" in error && error.code === "ERR_ABORTED") return;
       throw error;
     }
+  }
+
+  function recreateWindow(): Promise<void> {
+    return createWindow(true);
   }
 
   return {

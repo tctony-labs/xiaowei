@@ -6,7 +6,13 @@ import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { app, BrowserWindow, clipboard, globalShortcut, protocol, screen, shell } from "electron";
 import { initializeLogging as initializeAgentLogging } from "xiaowei-agent";
 
-import { initializeLogging, initializeSearch, SparkleUpdater } from "xiaowei-rust";
+import {
+  initializeLogging,
+  initializeSearch,
+  SparkleUpdater,
+  setWindowCanJoinAllSpaces,
+  windowSpaceState,
+} from "xiaowei-rust";
 import { startApplicationInspect } from "../services/inspect/host";
 import { loadConfig } from "../services/llm/config";
 import { createShortcutRegistry } from "../services/shortcuts/registry";
@@ -74,6 +80,14 @@ export function startApplication(moduleDir: string): void {
   const launcher = createLauncherWindow({
     moduleDir,
     focus: process.platform === "darwin" ? createSystemFocus() : undefined,
+    spaces:
+      process.platform === "darwin"
+        ? {
+            readState: (window) => windowSpaceState(window.getNativeWindowHandle()),
+            setCanJoinAllSpaces: (window, enabled) =>
+              setWindowCanJoinAllSpaces(window.getNativeWindowHandle(), enabled),
+          }
+        : undefined,
     register: (window) => gateway?.register(window),
     opened: (window, mode) => gateway?.opened(window, mode),
     pinChanged: (window, pinned) => gateway?.pinChanged(window, pinned),

@@ -28,6 +28,7 @@ Rust 调用方 → xw-platform
 
 - `frontmostProcess()`：读取当前前台进程 ID；不可用时返回 null。
 - `captureFocus()`：异步捕获应用实例与可用的 AX 窗口引用，返回独立快照或 null；不请求辅助功能权限。
+- `windowSpaceState(handle)` 与 `setWindowCanJoinAllSpaces(handle, enabled)` 在 macOS 主线程根据本进程窗口的 `NSView` 句柄查询窗口当前是否在活跃 Space（及 `windowNumber`、`collectionBehavior`），并分步清除或恢复 `CanJoinAllSpaces` 行为。
 - 快照的 `processId` 标识来源进程。`restore(expectedProcess)` 仅在前台仍是预期进程或快照所属应用时请求恢复；目标应用退出返回 false，窗口引用失效时降级为应用激活。返回 true 表示系统接受请求，调用方仍需查询确认。
 - `isFrontmost()`：异步查询快照目标是否位于前台。`release()` 幂等释放引用；释放后 restore 和 isFrontmost 拒绝调用。
 

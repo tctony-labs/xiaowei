@@ -190,4 +190,15 @@ export interface SearchHit {
 
 export declare function sendPasteShortcut(): boolean
 
+export declare function setWindowCanJoinAllSpaces(handle: Buffer, enabled: boolean): void
+
 export declare function toggleSystemTheme(): Promise<boolean>
+
+export declare function windowSpaceState(handle: Buffer): WindowSpaceState
+
+export interface WindowSpaceState {
+  onActiveSpace: boolean
+  canJoinAllSpaces: boolean
+  windowNumber: number
+  collectionBehavior: number
+}
