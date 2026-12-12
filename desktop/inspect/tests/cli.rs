@@ -17,11 +17,26 @@ fn help_and_version_work_without_a_running_app_or_workspace() {
 }
 
 #[test]
+fn skill_prints_the_embedded_markdown_without_a_running_app_or_workspace() {
+    let output = Command::new(BINARY)
+        .args(["--workspace", "/missing/inspect-workspace", "skill"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        include_bytes!("../skills/xiaowei-inspect/SKILL.md")
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn invalid_commands_fail_before_connecting() {
     for args in [
         vec!["show"],
         vec!["show", "invalid"],
         vec!["status", "extra"],
+        vec!["skill", "extra"],
         vec!["rpc"],
     ] {
         let output = Command::new(BINARY)

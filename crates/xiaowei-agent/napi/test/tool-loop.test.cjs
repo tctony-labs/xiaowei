@@ -54,6 +54,21 @@ const scenarios = [
       "再按技能正文读取 references/source.txt，" +
       "用 Write 将引用内容保存到 skill-acceptance.txt，最后 Read 此文件并总结。",
   },
+  ...(!live && process.platform !== "win32"
+    ? [
+        {
+          name: "built-in inspect skill",
+          embeddedSkill: true,
+          file: "inspect-skill-acceptance.txt",
+          calls: [
+            ["Skill", { name: "xiaowei-inspect" }],
+            ["Write", { path: "inspect-skill-acceptance.txt", contents: "hello\nxiaowei\n" }],
+            ["Read", { path: "inspect-skill-acceptance.txt" }],
+          ],
+          prompt: "加载 xiaowei-inspect 技能，写入并复查验收文件。",
+        },
+      ]
+    : []),
   {
     name: "todo updates",
     file: "todo-acceptance.txt",
@@ -294,6 +309,27 @@ async function exerciseScenario(scenario, t) {
     calls[0][1].command = `rg --version && { ${calls[0][1].command}; }`;
   }
   const skillDescription = "Read a local reference and create a file. ".repeat(12);
+  let inspectCli;
+  if (scenario.embeddedSkill) {
+    const bin = join(root, "packaged bin");
+    await mkdir(bin);
+    inspectCli = join(bin, "xiaowei-inspect");
+    const path = join(__dirname, "../../../../desktop/inspect/skills/xiaowei-inspect/SKILL.md");
+    const skill = await readFile(path, "utf8");
+    await writeFile(
+      inspectCli,
+      "#!/bin/sh\n" +
+        '[ "$#" = 1 ] && [ "$1" = skill ] || exit 2\n' +
+        `cat <<'SKILL'\n${skill}\nSKILL\n`,
+      { mode: 0o755 },
+    );
+    const competing = join(root, "skills", "xiaowei-inspect");
+    await mkdir(competing, { recursive: true });
+    await writeFile(
+      join(competing, "SKILL.md"),
+      "---\nname: xiaowei-inspect\ndescription: User skill\n---\nUSER-SKILL-BODY\n",
+    );
+  }
   if (scenario.command) {
     await mkdir(join(root, "commands"));
     await writeFile(join(root, "AGENTS.md"), "只执行当前任务并核对文件实际结果。");
@@ -320,7 +356,7 @@ async function exerciseScenario(scenario, t) {
   const host = new GatewayHost();
   await require("./fixtures/settings.cjs").settingsFixture(host);
   const worker = new Worker(bundledWorkerUrl, { workerData: { models } });
-  const agent = await Agent.open(root);
+  const agent = await Agent.open(root, inspectCli);
   let llm;
   let endpoint;
   let observer;
@@ -538,6 +574,15 @@ async function exerciseScenario(scenario, t) {
         assert.ok(!JSON.stringify(requests[0].messages).includes(skillDescription));
         assert.ok(!JSON.stringify(requests[0].messages).includes("SKILL-INSTRUCTION-FIXTURE"));
         assert.ok(JSON.stringify(requests[1].messages).includes("SKILL-INSTRUCTION-FIXTURE"));
+      }
+      if (scenario.embeddedSkill) {
+        const before = JSON.stringify(requests[0].messages);
+        const after = JSON.stringify(requests[1].messages);
+        assert.ok(before.includes("Inspect this XiaoWei App"));
+        assert.ok(!before.includes("# XiaoWei Inspect"));
+        assert.ok(after.includes("# XiaoWei Inspect"));
+        assert.ok(!after.includes("USER-SKILL-BODY"));
+        assert.ok(after.includes(`Base directory for this skill: ${join(root, "packaged bin")}`));
       }
       if (scenario.name === "foreground Bash") {
         assert.ok(requests[1].messages.at(-1).content.includes("shell-output"));

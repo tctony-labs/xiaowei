@@ -1,11 +1,12 @@
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, Weak},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use prost::Message;
+use xw_agent_runtime::tools::skill;
 use xw_agent_types::{ClientRequestId, RunId, SessionId};
 
 use crate::{
@@ -44,6 +45,7 @@ pub struct AgentService {
     pub(crate) attachments: Arc<crate::attachments::AttachmentStore>,
     pub(crate) index: Option<Arc<crate::index::IndexAccess>>,
     pub(crate) rollout: Option<xw_agent_rollout::RolloutStore>,
+    pub(crate) builtin_skills: skill::SkillSnapshot,
     pub(crate) state: Arc<Mutex<State>>,
     pub(crate) maintenance: Mutex<Option<crate::retention::MaintenanceTask>>,
     pub(crate) owner: bool,
@@ -65,6 +67,7 @@ impl AgentService {
             attachments,
             index: None,
             rollout: root.map(xw_agent_rollout::RolloutStore::new),
+            builtin_skills: skill::SkillSnapshot::new(),
             state: Arc::new(Mutex::new(State {
                 tools: Vec::new(),
                 closed: false,
@@ -90,10 +93,21 @@ impl AgentService {
                 .rollout
                 .as_ref()
                 .map(|store| xw_agent_rollout::RolloutStore::new(store.root())),
+            builtin_skills: self.builtin_skills.clone(),
             state: self.state.clone(),
             maintenance: Mutex::new(None),
             owner: false,
         }
+    }
+
+    pub fn register_builtin_skill(
+        &mut self,
+        content: &str,
+        directory: &Path,
+    ) -> Result<(), &'static str> {
+        let entry = skill::parse(content, directory)?;
+        self.builtin_skills.insert(entry.name.clone(), entry);
+        Ok(())
     }
 
     /// Replaces the default registrations for subsequently created/loaded sessions.

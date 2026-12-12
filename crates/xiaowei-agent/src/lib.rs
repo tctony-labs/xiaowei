@@ -7,11 +7,12 @@ pub mod message_codec;
 pub mod tools;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 use xw_agent::{AgentError, AgentService};
 use xw_gateway::Client;
@@ -36,9 +37,20 @@ impl Agent {
         })
     }
 
-    pub async fn open(root: PathBuf) -> Result<Arc<Self>, AgentError> {
+    pub async fn open(
+        root: PathBuf,
+        inspect_cli: Option<PathBuf>,
+    ) -> Result<Arc<Self>, AgentError> {
         let generation = Arc::new(generation::GatewayGeneration::default());
-        let service = AgentService::open(generation.clone(), root).await?;
+        let mut service = AgentService::open(generation.clone(), root).await?;
+        if let Some(cli) = inspect_cli
+            && let Err(error) = load_inspect_skill(&mut service, &cli).await
+        {
+            log::warn!(
+                "Agent inspect skill unavailable path={} error={error}",
+                cli.display()
+            );
+        }
         Ok(Arc::new(Self {
             service: Arc::new(service),
             generation,
@@ -121,4 +133,24 @@ impl Agent {
             .test_client();
         Ok(tools::test_provider(client, provider, cancel).await)
     }
+}
+
+async fn load_inspect_skill(service: &mut AgentService, cli: &Path) -> Result<(), &'static str> {
+    let directory = cli
+        .parent()
+        .filter(|directory| directory.is_absolute())
+        .ok_or("expected an absolute CLI path")?;
+    let mut command = tokio::process::Command::new(cli);
+    command.arg("skill").kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_secs(5), command.output())
+        .await
+        .map_err(|_| "CLI timed out")?
+        .map_err(|_| "could not execute the CLI")?;
+    if !output.status.success() {
+        return Err("CLI exited unsuccessfully");
+    }
+    let content = std::str::from_utf8(&output.stdout).map_err(|_| "invalid UTF-8")?;
+    service.register_builtin_skill(content, directory)?;
+    log::debug!("Agent inspect skill registered path={}", cli.display());
+    Ok(())
 }

@@ -24,8 +24,8 @@ impl Agent {
     }
 
     #[napi(factory)]
-    pub async fn open(root: String) -> napi::Result<Self> {
-        let inner = xiaowei_agent::Agent::open(root.into())
+    pub async fn open(root: String, inspect_cli: Option<String>) -> napi::Result<Self> {
+        let inner = xiaowei_agent::Agent::open(root.into(), inspect_cli.map(Into::into))
             .await
             .map_err(|error| napi::Error::from_reason(error.to_string()))?;
         Ok(Self {

@@ -8,6 +8,8 @@ Electron main 通过 `services/inspect/` 提供当前代码来源的本地 Unix 
 
 `services/inspect/protocol.ts` 放服务内部的协议常量、消息类型和宿主方法声明，由同目录模块及测试引用，不属于 main／renderer 共用的 `src/shared/`。`target.ts` 解析规范来源和 runtime socket；`server.ts` 负责权限、帧、来源与参数校验、期限、写操作排序和关闭；`host.ts` 将白名单方法接到现有 owner。完整协议和唯一的来源哈希规则见 [本地协议](../inspect/docs/protocol.md)。
 
+macOS 打包版将包内 CLI 的绝对路径传给 Agent 原生模块。模块执行离线的 `skill` 命令，并将返回内容注册到既有技能目录。加载失败记录警告，Quick Chat 的其他功能仍可用。技能中的命令沿用 Agent 的 Bash 权限和沙箱。
+
 ## 状态与动作
 
 - `windows/snapshots.ts` 读取 BrowserWindow 的实际显隐、焦点、置顶、位置及 renderer 加载状态；Launcher 和设置 owner 只提供窗口归属。

@@ -28,11 +28,15 @@ Commands:
   hide                        Hide Launcher and report focus restoration
   pin                         Keep Launcher visible above ordinary windows on blur
   unpin                       Restore the usual window behavior for its mode
+  skill                       Print the embedded Agent skill offline as Markdown
   help, --help                Show this help without connecting to an App
   --version                   Show CLI and protocol versions offline
 
 Development uses --workspace; a bundled CLI selects its own App installation.
 The CLI never starts an App, changes data paths, or falls back to another instance.";
+
+#[cfg(unix)]
+const SKILL: &str = include_str!("../skills/xiaowei-inspect/SKILL.md");
 
 #[cfg(unix)]
 struct Command {
@@ -82,6 +86,10 @@ fn parse(args: &[String]) -> Result<Option<Command>, InspectError> {
     let (method, params) = match words.as_slice() {
         [] | ["help"] => {
             println!("{HELP}");
+            return Ok(None);
+        }
+        ["skill"] => {
+            print!("{SKILL}");
             return Ok(None);
         }
         ["identify"] => ("system.identify", json!({})),

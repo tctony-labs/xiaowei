@@ -201,6 +201,14 @@ function verifyPackagedApp({ app, version, key, localTest, signed, signingTeam }
       throw new Error(`Packaged inspect CLI failed ${option} acceptance`);
     }
   }
+  const skill = run(inspect, ["skill"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const skillPath = join(desktopDirectory, "inspect", "skills", "xiaowei-inspect", "SKILL.md");
+  if (skill.stdout !== readFileSync(skillPath, "utf8")) {
+    throw new Error("Packaged inspect CLI failed embedded skill acceptance");
+  }
   const ripgrep = join(app, "Contents/Resources/bin/rg");
   run("lipo", [ripgrep, "-verify_arch", "arm64"]);
   run("codesign", ["--verify", "--strict", ripgrep]);

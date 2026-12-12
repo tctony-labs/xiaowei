@@ -49,6 +49,11 @@ const { version } = JSON.parse(
   readFileSync(new URL("../../desktop/package.json", import.meta.url), "utf8"),
 );
 
+const inspectSkill = readFileSync(
+  new URL("../../desktop/inspect/skills/xiaowei-inspect/SKILL.md", import.meta.url),
+  "utf8",
+);
+
 function mockNotarization(
   t,
   staplerResult,
@@ -113,6 +118,9 @@ function mockPackaging(t, submission, staplerResult = () => ({ status: 0 }), com
       };
     }
     if (command.endsWith("/bin/xiaowei-inspect")) {
+      if (args[0] === "skill") {
+        return { status: 0, stdout: inspectSkill };
+      }
       return { status: 0, stdout: "xiaowei-inspect 0.1.0 (protocol 1)" };
     }
     if (command.endsWith("/bin/rg")) {
@@ -236,6 +244,27 @@ test("packaging refuses a missing Cargo CLI artifact before invoking builder", m
   assert.throws(() => packageMac({ build: false }), /did not report the inspect CLI/);
   assert.ok(!calls.some((call) => call.includes("electron-builder")));
 });
+
+for (const [problem, stdout] of [
+  ["missing skill", "Unexpected output"],
+  ["missing description", "---\nname: xiaowei-inspect\n---\n# XiaoWei Inspect\n"],
+  ["missing closing delimiter", inspectSkill.replace("\n---\n", "\n")],
+  ["missing body", `${inspectSkill.split("\n---\n")[0]}\n---\n`],
+]) {
+  test(`packaging rejects inspect CLI with ${problem} before distribution`, macOnly, (t) => {
+    const { calls } = mockPackaging(t, undefined, undefined, (command, args) => {
+      if (command.endsWith("/bin/xiaowei-inspect") && args[0] === "skill") {
+        return { status: 0, stdout };
+      }
+    });
+    assert.throws(
+      () => packageMac({ signed: true, build: false }),
+      /Packaged inspect CLI failed embedded skill acceptance/,
+    );
+    assert.equal(calls.filter((call) => call.includes("electron-builder")).length, 1);
+    assert.ok(!calls.some((call) => call[1] === "notarytool" || call[0] === "ditto"));
+  });
+}
 
 test("ZIP staging reuses the inspected CLI without rebuilding it", macOnly, (t) => {
   const { calls } = mockPackaging(t);
