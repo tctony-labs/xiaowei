@@ -46,7 +46,9 @@ desktop/src/main/
 └── resources/app-icons/  # 图标缓存与协议
 ```
 
-Agent 与模型设置的公共根目录由 app/paths.ts 解析，默认 `~/.xiaowei`，可通过绝对路径环境变量 `XIAOWEI_AGENT_HOME` 覆盖。Agent 直接使用根目录，不附加 `agent/`；模型设置使用其中的 `models.json`，`XIAOWEI_LLM_CONFIG` 保留单文件覆盖。Storage、日志、剪贴板、登录态与 Electron userData 沿用原应用数据目录。
+开发版和无 tag 的正式包中，Agent 与模型设置的公共根目录由 app/paths.ts 解析，默认 `~/.xiaowei`，可通过绝对路径环境变量 `XIAOWEI_AGENT_HOME` 覆盖。Agent 直接使用根目录，不附加 `agent/`；模型设置使用其中的 `models.json`，`XIAOWEI_LLM_CONFIG` 保留单文件覆盖。Storage、日志、剪贴板、登录态与 Electron userData 沿用原应用数据目录。
+
+带 tag 的 macOS 包由 bootstrap 读取包内标识，调用 [app-identity.ts](../../app-identity.ts) 确定身份，再由 app/paths.ts 选择独立的 userData 和 Agent 目录。路径、配置覆盖与清理见[按 tag 隔离本地测试包](../../docs/macos-isolated-packages.md)。
 
 main 统一接收并写入各执行环境的日志，链路、轮转保留和接入约定见 [桌面日志](../../../docs/desktop-logging.md)。
 
@@ -54,7 +56,7 @@ LLM 的生成接口、模型配置持久化与 Responses WebSocket 行为见 [LL
 
 账号的服务器选择、设备身份、登录态持久化及恢复规则见 [桌面账号](../../docs/account.md)；服务器 typed API 与传输边界见 [xwapi](../../../docs/xwapi.md)。
 
-macOS 正式包的更新由 `services/update/service.ts` 持有，通过平台 napi 调用 Sparkle 原生窗口；关于页沿用 System service 的 typed 调用。安装前等待应用 Gateway／后台业务关闭，再恢复 Sparkle 的安装 continuation；controller 在 `will-quit` 释放。开发态和其他平台不初始化 updater。本地测试包通过独立身份隔离所有业务数据与 Agent／模型目录。打包、本地更新联调和后续正式签名见 [macOS 发布](../../docs/macos-packaging-and-updates.md)。
+macOS 正式包的更新由 `services/update/service.ts` 持有，通过平台 napi 调用 Sparkle 原生窗口；关于页沿用 System service 的 typed 调用。安装前等待应用 Gateway／后台业务关闭，再恢复 Sparkle 的安装 continuation；controller 在 `will-quit` 释放。开发态、普通隔离包和其他平台不初始化 updater。本地两版本联调包使用独立更新源。更新行为与本地联调见 [macOS 客户端自动更新](../../docs/macos-updates.md)。
 
 更新 service 将 Sparkle 的原生 UI 生命周期通知转交 `windows/ordinary-windows.ts`，与 Electron 普通窗口共同决定 Dock 显隐。交互式检查发起时登记其检查窗口，发起失败则恢复之前状态；会话结束或 service 关闭时清除原生窗口状态。Dock 管理器仅管理可见策略，不接管原生更新窗口。
 

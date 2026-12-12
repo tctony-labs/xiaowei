@@ -3,13 +3,9 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { rgVersion } from "../embedded-rg.mjs";
-import {
-  localUpdateAppId,
-  localUpdateDirectory,
-  localUpdateName,
-  localUpdateOrigin,
-} from "./local-update-config.mjs";
+import { macPackageConfig } from "./mac-package-config.mjs";
 import {
   notarizeApp,
   notarizeDmg,
@@ -18,18 +14,12 @@ import {
   verifyDeltaSigning,
   verifySignedCode,
 } from "./signing.mjs";
-import {
-  desktopDirectory,
-  ensureSparkle,
-  feedUrl,
-  publicKey,
-  releaseVersion,
-  run,
-} from "./sparkle.mjs";
+import { desktopDirectory, ensureSparkle, publicKey, run } from "./sparkle.mjs";
 
 export function packageMac({
   signed = false,
   directoryOnly = false,
+  tag,
   localVersion,
   key,
   build = true,
@@ -44,27 +34,24 @@ export function packageMac({
   if (stage !== "all" && directoryOnly)
     throw new Error("directoryOnly cannot be combined with a packaging stage");
 
-  key = publicKey(key ?? process.env.SPARKLE_ED_PUBLIC_KEY);
   const pkg = JSON.parse(readFileSync(join(desktopDirectory, "package.json"), "utf8"));
-  const version = releaseVersion(localVersion ?? pkg.version);
-  const localTest = localVersion !== undefined;
-  if (localTest && signed)
-    throw new Error("Local update tests must not use Developer ID credentials");
+  const config = macPackageConfig({ tag, signed, version: pkg.version, localVersion });
+  const { version, output, productName: name, updateFeed } = config;
+  key = updateFeed ? publicKey(key ?? process.env.SPARKLE_ED_PUBLIC_KEY) : undefined;
+
   let steps = ["app"];
   if (!directoryOnly) steps = ["app", "dmg", ...(signed ? ["notarize"] : []), "zip"];
   if (stage !== "all") steps = [stage];
   if (signed && (steps.includes("app") || steps.includes("dmg"))) signingConfiguration();
   const signingTeam = signed ? process.env.APPLE_TEAM_ID : undefined;
-  const output = localTest ? join(localUpdateDirectory, version) : join(desktopDirectory, "dist");
-  const name = localTest ? localUpdateName : "XiaoWei";
   const app = join(output, "mac-arm64", `${name}.app`);
   const dmg = join(output, `${name}-${version}-arm64.dmg`);
   const archive = join(output, `${name}-${version}-arm64.zip`);
-  const verification = { app, version, key, localTest, signed, signingTeam };
+  const verification = { app, config, key, signed, signingTeam };
   let inspectBinary;
 
   if (steps.includes("app")) {
-    ensureSparkle();
+    if (updateFeed) ensureSparkle();
     run(process.execPath, [fileURLToPath(new URL("../embedded-rg.mjs", import.meta.url))]);
     const built = run(
       "cargo",
@@ -90,7 +77,8 @@ export function packageMac({
 
   const builderEnv = {
     ...process.env,
-    SPARKLE_ED_PUBLIC_KEY: key,
+    SPARKLE_ED_PUBLIC_KEY: key ?? "",
+    XIAOWEI_MAC_TAG: tag ?? "",
     XIAOWEI_MAC_SIGNED: signed ? "1" : "0",
     XIAOWEI_LOCAL_UPDATE_VERSION: localVersion ?? "",
     ...(inspectBinary ? { XIAOWEI_INSPECT_BINARY: inspectBinary } : {}),
@@ -134,7 +122,7 @@ export function packageMac({
           "exec",
           "electron-builder",
           "--config",
-          localTest ? "electron-builder.mac-test.cjs" : "electron-builder.mac.cjs",
+          "electron-builder.mac.cjs",
           "--mac",
           ...(step === "dmg" ? ["dmg"] : []),
           "--arm64",
@@ -153,28 +141,34 @@ export function packageMac({
 
   // Directory-only packaging has no DMG; submit the app once via a temporary ZIP.
   if (directoryOnly && signed) notarizeApp(app);
-  if (!localTest && (steps.includes("zip") || directoryOnly)) {
+  if (!tag && (steps.includes("zip") || directoryOnly)) {
     run(process.execPath, [fileURLToPath(new URL("./debug-symbols.mjs", import.meta.url)), app]);
   }
   return { app, version, output, archive, dmg };
 }
 
-function verifyPackagedApp({ app, version, key, localTest, signed, signingTeam }) {
+function verifyPackagedApp({ app, config, key, signed, signingTeam }) {
+  const { appId, version, updateFeed } = config;
   run(process.execPath, [
     fileURLToPath(new URL("./verify-package-content.mjs", import.meta.url)),
     app,
+    ...(config.tag ? [config.tag] : []),
   ]);
   run("codesign", ["--verify", "--deep", "--strict", app]);
   verifyDeltaSigning(app);
   const expectedInfo = {
-    CFBundleIdentifier: localTest ? localUpdateAppId : "com.tctony.xiaowei",
+    CFBundleIdentifier: appId,
     CFBundleShortVersionString: version,
     CFBundleVersion: version,
-    SUFeedURL: localTest ? `${localUpdateOrigin}/appcast.xml` : feedUrl,
-    SUPublicEDKey: key,
-    SURequireSignedFeed: "true",
-    SUVerifyUpdateBeforeExtraction: "true",
   };
+  if (updateFeed) {
+    Object.assign(expectedInfo, {
+      SUFeedURL: updateFeed,
+      SUPublicEDKey: key,
+      SURequireSignedFeed: "true",
+      SUVerifyUpdateBeforeExtraction: "true",
+    });
+  }
   for (const [key, expected] of Object.entries(expectedInfo)) {
     const result = spawnSync(
       "/usr/libexec/PlistBuddy",
@@ -273,9 +267,13 @@ function verifySystemDependencies(binary, name) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const args = process.argv.slice(2);
-  if (args.some((arg) => arg !== "--signed" && arg !== "--dir")) {
-    throw new Error("Usage: package-mac.mjs [--signed] [--dir]");
-  }
-  packageMac({ signed: args.includes("--signed"), directoryOnly: args.includes("--dir") });
+  const { values } = parseArgs({
+    options: {
+      signed: { type: "boolean" },
+      dir: { type: "boolean" },
+      tag: { type: "string", multiple: true },
+    },
+  });
+  if (values.tag?.length > 1) throw new Error("Specify only one isolation tag");
+  packageMac({ signed: values.signed, directoryOnly: values.dir, tag: values.tag?.[0] });
 }

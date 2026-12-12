@@ -195,6 +195,7 @@ const actions = {
   async hideWindow() {},
   development: false,
   platform: "darwin",
+  useDefaultShortcuts: true,
   openExternal: async () => {},
   writeText() {},
   restart: async () => {},

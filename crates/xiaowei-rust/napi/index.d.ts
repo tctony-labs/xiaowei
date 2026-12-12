@@ -66,7 +66,7 @@ export declare class Storage {
   static open(path: string): Promise<Storage>
   createKeyValueGatewayEndpoint(): GatewayEndpoint
   createClipboardDaoGatewayEndpoint(): GatewayEndpoint
-  createSettingsGatewayEndpoint(platform: string): GatewayEndpoint
+  createSettingsGatewayEndpoint(platform: string, useDefaultShortcuts?: boolean | undefined | null): GatewayEndpoint
 }
 
 export declare class XwAccount {

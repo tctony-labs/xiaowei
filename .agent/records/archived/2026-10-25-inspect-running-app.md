@@ -44,7 +44,7 @@ App 在现有窗口和快捷键初始化后挂载 listener。检查入口启动�
 
 来源为规范化工作区或 App bundle 路径，与共享数据目录无关。runtime 目录私有，socket 权限为 `0600`；保留活 socket，明确识别后才恢复陈旧 owned socket。完整来源与协议在 dispatch 前校验，读查询不排在窗口操作后面，过期的排队动作不执行。TS 与 Rust 使用共用样例校验哈希。
 
-显示等待既有焦点交接，并检查实际显隐、焦点与模式；隐藏分别返回实际状态和焦点归还结果。Dock 返回实际显隐、目标显隐及系统更新与重试状态。快捷键区分配置、实际系统注册、菜单暂停与不可用，注册行为和默认绑定保持原样。
+显示等待既有焦点交接，并检查实际显隐、焦点与模式；隐藏分别返回实际状态和焦点归还结果。Dock 返回实际显隐、目标显隐及系统更新与重试状态。快捷键区分配置、实际系统注册、菜单暂停与不可用。开发版和普通正式包保留原默认绑定，[隔离包的全局快捷键](../../../desktop/docs/macos-isolated-packages.md#全局快捷键)默认留空。
 
 窗口自动化可以先通过置顶入口保留 Launcher，再显示目标模式。操作顺序与复核方式见 [仓库 inspect 技能](../../skills/inspect-running-app/SKILL.md)。
 
@@ -77,17 +77,11 @@ macOS App 构建阶段从 Cargo 输出取得 release CLI，随包复制并显式
 - 任意 socket 发现或固定 dev／prod 两个 socket：不能充分表达代码来源，当前以来源路径自动计算 endpoint。
 - 将数据隔离一起实施：会扩大到存储、登录、Agent／模型和运行兼容，按用户约束移出本次范围；本地更新测试包的既有隔离也保持原样。
 
-## Current work
-
-内嵌 skill 和 Agent 接入已实现。剩余验收在真实运行的 macOS 打包版 App 上完成，验证包内 CLI 的直接调用，以及 Agent 读取 skill、确认实例、查询状态、操作 Launcher 并复核结果的完整链路。
-
-隔离测试包和本机测试模型已就绪，等待启动测试包后执行验收。
-
 ## Outcome
 
-首版 CLI 及后续补做的 Launcher 置顶入口已实现，完成了下述自动、打包及 oracle 开发实例验证。首版实施 Plan 已清理。内嵌 skill、Agent 接入及打包版端到端验收完成后再归档。
+CLI、Launcher 置顶、内嵌技能及 Agent 接入已完成。oracle 开发实例和 macOS 隔离包均已通过运行验收，实施 Plan 已清理。原定范围内没有待实施或待验收的工作，用户于 2026-12-12 确认按完成归档。
 
-验证结果：
+### 首版验证
 
 - `cargo test -p xiaowei-inspect --locked`：4 项通过，覆盖跨语言哈希样例、离线帮助／版本、参数错误与不存在实例。
 - 首轮完整 `pnpm --dir desktop test`：429 项通过、1 项原有跳过，含真实 Rust↔TS socket 集成和窗口／bootstrap 回归。窗口验收修复后，重跑全部 main 测试 99 项及 inspect／焦点／Dock／Launcher 快捷键回归 50 项，均通过。
@@ -107,7 +101,7 @@ macOS App 构建阶段从 Cargo 输出取得 release CLI，随包复制并显式
 - Quick Chat 分别切回搜索和剪贴板后，窗口实际置顶、聚焦且保持可见；等待超过一秒后仍未隐藏。Dock 返回 `hideDeferred: true`、`visible: true`、`desiredVisible: false`，pending／retry 已结束，符合弹层期间延后隐藏的既有策略。原生 UI 与截图确认搜索框显示并获得焦点。
 - 收起返回 `focusRestored: true`，前台进程回到原来的 cmux；窗口实际隐藏，Dock 最终隐藏且 deferred／pending／retry 全部清零。重复收起返回 null，不改变窗口或 generation。
 
-本次原始 CLI 响应保存在 `/tmp/xiaowei-inspect-runtime-acceptance.json`，末次检查日志为 `/tmp/xiaowei-inspect-runtime-check.log`，新增窗口回归日志为 `/tmp/xiaowei-inspect-launcher-runtime-tests.log`。未执行正式 Developer ID 签名、公证、发布或 packaged GUI 实例验收；包内 release CLI 已通过前述真实 socket fixture 验证。
+首版原始 CLI 响应保存在 `/tmp/xiaowei-inspect-runtime-acceptance.json`，末次检查日志为 `/tmp/xiaowei-inspect-runtime-check.log`，新增窗口回归日志为 `/tmp/xiaowei-inspect-launcher-runtime-tests.log`。首版当时只通过真实 socket fixture 验证了包内 release CLI，打包版 GUI 验收见下文。
 
 ### 自动化置顶（2026-11-21）
 
@@ -120,3 +114,13 @@ oracle 原生功能验收通过。隐藏时执行 `pin` 保持窗口隐藏，随
 `just inspect skill` 和 macOS 包内 CLI 均可离线输出与源码一致的技能正文。Quick Chat 通过既有 `Skill` 工具加载正文，技能中的操作继续使用 Bash 和原有权限。在 Agent 原生模块与真实 provider worker 的集成回归中，内置技能优先于同名用户技能，模型在调用 `Skill` 后收到正确的正文和包内工具目录。
 
 `just check`、相关 Rust crate 测试、桌面全量回归和 60 项打包与缓存回归通过。使用现有隔离 App 身份构建了 ad-hoc 签名的 macOS 测试包，实际包内 CLI、签名和原生模块加载通过检查。
+
+### 打包版端到端验收（2026-12-12）
+
+按[隔离包验收](../../skills/test-isolated-app/SKILL.md)执行 `pnpm --dir desktop package:mac --tag inspect --dir`，启动 ad-hoc 签名的 `XiaoWei Inspect.app`。包内 CLI 确认来源为当前工作区的 App，数据目录为 `~/Library/Application Support/com.tctony.xiaowei/isolated/inspect/`。全程核对同一 PID 和实例 ID。
+
+- 隐藏时查询状态、窗口和快捷键未激活窗口，焦点及 generation 不变。三项全局快捷键均为 `disabled`，无系统注册。隐藏时置顶仍保持隐藏。
+- 连续两次显示搜索，窗口保持可见且 generation 不变。切换到剪贴板和 Quick Chat 后，模式与焦点正确。取消置顶并收起后焦点归还成功，重复收起未改变 generation。Dock 保持隐藏，最终无待处理更新或重试。
+- 在 Quick Chat 输入验收指令，Agent 通过 `Skill` 加载内嵌的 `xiaowei-inspect` 正文和包内工具目录，再通过 Bash 依次执行 `identify → capabilities → status → pin → status → unpin → status`。三次状态查询确认窗口可见且聚焦，置顶状态依次为关、开、关。界面显示执行结果，图钉恢复未置顶。
+- 本机测试服务按脚本返回工具调用，实际执行了打包版的 Agent、工具、CLI 和窗口操作。验收未评估远程模型自主选择工具的能力，未执行 Developer ID 签名、公证或发布。
+- inspect 和存储模块测试、桌面全量回归及 `just check` 通过。验收后退出本次启动的隔离包并停止本机测试服务，包内 CLI 返回 `APP_NOT_RUNNING`。保留 `inspect` 的独立测试数据。

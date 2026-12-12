@@ -56,8 +56,13 @@ pub(crate) fn create_settings_endpoint(
     database: &Arc<Database>,
     env: napi::Env,
     platform: String,
+    use_default_shortcuts: bool,
 ) -> napi::Result<GatewayEndpoint> {
-    let service = Arc::new(SettingsService::new(database.clone(), platform));
+    let service = Arc::new(SettingsService::new(
+        database.clone(),
+        platform,
+        use_default_shortcuts,
+    ));
     let registry = XwInvokeRegistry::new();
     let owner = registry
         .register_owner(

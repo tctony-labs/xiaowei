@@ -32,6 +32,7 @@ export async function createApplicationGateway(
   agentDirectory: string,
   authPath: string,
   actions: Omit<LauncherActions, "iconUrl" | "includeChromeBookmarks"> & {
+    useDefaultShortcuts: boolean;
     updateShortcuts(shortcuts: ShortcutConfig): void;
     openSettings(): Promise<BrowserWindow>;
     hideWindow(window: Pick<BrowserWindow, "hide">): Promise<void>;
@@ -132,7 +133,7 @@ export async function createApplicationGateway(
     settings = await attachRustNapi(
       host,
       "settings",
-      database.createSettingsGatewayEndpoint(actions.platform),
+      database.createSettingsGatewayEndpoint(actions.platform, actions.useDefaultShortcuts),
     );
     const inspectCli =
       app.isPackaged && process.platform === "darwin"

@@ -41,25 +41,29 @@ impl fmt::Display for SettingsError {
 
 pub struct SettingsService {
     database: Arc<Database>,
-    platform: String,
+    defaults: SettingsSnapshot,
     apply: Apply,
     publish: Mutex<Option<Publish>>,
     updates: AsyncMutex<()>,
 }
 
 impl SettingsService {
-    pub fn new(database: Arc<Database>, platform: String) -> Self {
-        Self::with_apply(
+    pub fn new(database: Arc<Database>, platform: String, use_default_shortcuts: bool) -> Self {
+        let mut service = Self::with_apply(
             database,
             platform,
             Arc::new(|previous, next| Box::pin(gateway::apply(previous, next))),
-        )
+        );
+        if !use_default_shortcuts {
+            service.defaults.shortcuts = Some(ShortcutConfiguration::default());
+        }
+        service
     }
 
     pub(crate) fn with_apply(database: Arc<Database>, platform: String, apply: Apply) -> Self {
         Self {
             database,
-            platform,
+            defaults: defaults(&platform),
             apply,
             publish: Mutex::new(None),
             updates: AsyncMutex::new(()),
@@ -83,7 +87,7 @@ impl SettingsService {
             })
             .await
             .map_err(|error| error.to_string())?;
-        let mut snapshot = defaults(&self.platform);
+        let mut snapshot = self.defaults.clone();
         for entry in entries.entries {
             let Some(name) = entry.key.strip_prefix(PREFIX) else {
                 continue;

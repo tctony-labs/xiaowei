@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,17 +8,22 @@ import { mock, test } from "node:test";
 
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const directory = await mkdtemp(join(tmpdir(), "llm-startup-"));
-let localPackage = false;
+let updaterOpened = false;
+let appId = "";
+let appName = "";
 let singleInstance = true;
 const warnings: unknown[][] = [];
 let userData: unknown;
 const app = Object.assign(new EventEmitter(), {
-  setName() {},
-  setAppUserModelId() {},
+  setName(name: string) {
+    appName = name;
+  },
+  setAppUserModelId(id: string) {
+    appId = id;
+  },
   setPath(name: string, path: string) {
     if (name === "userData") userData = path;
   },
-  getName: () => (localPackage ? "XiaoWei Local Update" : "XiaoWei"),
   getPath: () => directory,
   getAppPath: () => directory,
   requestSingleInstanceLock: () => singleInstance,
@@ -33,6 +38,7 @@ let quit = false;
 let failed = false;
 let received: unknown;
 let receivedAgentRoot: unknown;
+let useDefaultShortcuts: unknown;
 let modelDefaultPath: unknown;
 let modelEnv: unknown;
 const inspected: unknown[] = [];
@@ -73,7 +79,7 @@ mock.module(require.resolve("xiaowei-rust"), {
     setWindowCanJoinAllSpaces: () => {},
     SparkleUpdater: {
       open() {
-        if (!localPackage) throw new Error("Development must not initialize Sparkle");
+        updaterOpened = true;
         return { check() {}, close() {} };
       },
     },
@@ -143,6 +149,7 @@ replace("services/inspect/host", {
 replace("app/gateway", {
   createApplicationGateway: async (...args: unknown[]) => {
     receivedAgentRoot = args[3];
+    useDefaultShortcuts = (args[5] as { useDefaultShortcuts: boolean }).useDefaultShortcuts;
     received = args[6];
     return {
       settings: { get: async () => ({ shortcuts: {} }) },
@@ -180,38 +187,54 @@ test("bootstrap explains single-instance rejection and validates models before g
     Object.defineProperty(process, "resourcesPath", { value: directory, configurable: true });
     process.env.XIAOWEI_AGENT_HOME = join(directory, "module-root");
     try {
-      for (const [fail, local, failInspect, failInspectClose] of [
-        [false, false, false, false],
-        [true, false, false, false],
-        [false, true, false, false],
-        [false, false, true, false],
-        [false, false, false, true],
-      ]) {
+      for (const [fail, packaged, tag, failInspect, failInspectClose] of [
+        [false, false, undefined, false, false],
+        [true, false, undefined, false, false],
+        [false, true, "local-update", false, false],
+        [false, true, "inspect", false, false],
+        [false, true, undefined, false, false],
+        [false, false, undefined, true, false],
+        [false, false, undefined, false, true],
+      ] as const) {
+        const localUpdate = tag === "local-update";
+        await writeFile(
+          join(directory, "package.json"),
+          JSON.stringify({ xiaoweiTag: packaged ? tag : "ignored", localUpdate }),
+        );
         inspectFailure = failInspect;
         inspectCloseFailure = failInspectClose;
         const beforeClose = gatewaysClosed;
         failed = fail;
-        localPackage = local;
-        app.isPackaged = local;
+        updaterOpened = false;
+        app.isPackaged = packaged;
         received = undefined;
         receivedAgentRoot = undefined;
         created = false;
         quit = false;
         startApplication(directory);
         await new Promise((resolve) => setTimeout(resolve, 20));
-        assert.equal(quit, fail, `models=${fail} packaged=${local} inspect=${failInspect}`);
+        assert.equal(quit, fail, `models=${fail} packaged=${packaged} inspect=${failInspect}`);
         assert.equal(created, !fail);
         assert.equal(received, fail ? undefined : models);
-        const expectedAgentRoot = local
-          ? join(directory, "com.tctony.xiaowei.local-update/xiaowei/agent")
+        const shared = join(directory, "com.tctony.xiaowei");
+        const root = tag ? join(shared, "isolated", tag) : shared;
+        const expectedAgentRoot = tag
+          ? join(root, "xiaowei/agent")
           : join(directory, "module-root");
         assert.equal(modelDefaultPath, join(expectedAgentRoot, "models.json"));
         assert.equal(receivedAgentRoot, fail ? undefined : expectedAgentRoot);
+        assert.equal(userData, root);
+        assert.equal(appId, tag ? `com.tctony.xiaowei.${tag}` : "com.tctony.xiaowei");
         assert.equal(
-          userData,
-          join(directory, local ? "com.tctony.xiaowei.local-update" : "com.tctony.xiaowei"),
+          appName,
+          localUpdate ? "XiaoWei Local Update" : tag ? "XiaoWei Inspect" : "XiaoWei",
         );
-        if (local) assert.deepEqual(modelEnv, {});
+        if (!fail) assert.equal(useDefaultShortcuts, !tag);
+        if (tag) assert.deepEqual(modelEnv, {});
+        assert.equal(
+          updaterOpened,
+          process.platform === "darwin" && packaged && (!tag || localUpdate),
+        );
         app.emit("before-quit", { preventDefault: noop });
         app.emit("will-quit");
         await new Promise(setImmediate);
@@ -221,13 +244,15 @@ test("bootstrap explains single-instance rejection and validates models before g
       const connections = inspected as { source: { kind: string }; dataPath: string }[];
       assert.deepEqual(
         connections.map(({ source }) => source.kind),
-        ["workspace", "app", "workspace", "workspace"],
+        ["workspace", "app", "app", "app", "workspace", "workspace"],
       );
       assert.deepEqual(
         connections.map(({ dataPath }) => dataPath),
         [
           join(directory, "com.tctony.xiaowei"),
-          join(directory, "com.tctony.xiaowei.local-update"),
+          join(directory, "com.tctony.xiaowei/isolated/local-update"),
+          join(directory, "com.tctony.xiaowei/isolated/inspect"),
+          join(directory, "com.tctony.xiaowei"),
           join(directory, "com.tctony.xiaowei"),
           join(directory, "com.tctony.xiaowei"),
         ],

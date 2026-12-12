@@ -57,6 +57,17 @@ test("real ASAR accepts only built outputs, metadata and native runtime files", 
   assert.deepEqual(verifyPackageContent(app).sort(), Object.keys(files).sort());
 });
 
+test("packaging rejects missing or mismatched data isolation tags", async (t) => {
+  const { app, files } = await fixture(t);
+  assert.throws(() => verifyPackageContent(app, "inspect"), /isolation tag mismatch/);
+
+  const metadata = { ...JSON.parse(files["package.json"]), xiaoweiTag: "inspect" };
+  const tagged = await fixture(t, { extra: { "package.json": JSON.stringify(metadata) } });
+  verifyPackageContent(tagged.app, "inspect");
+  assert.throws(() => verifyPackageContent(tagged.app), /isolation tag mismatch/);
+  assert.throws(() => verifyPackageContent(tagged.app, "other"), /isolation tag mismatch/);
+});
+
 test("missing, non-executable or linked inspect CLI fails package acceptance", async (t) => {
   const { app } = await fixture(t);
   const inspect = join(app, "Contents/Resources/bin/xiaowei-inspect");

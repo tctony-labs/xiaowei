@@ -1,6 +1,6 @@
 # 本地打包与验证
 
-本文件承载按需执行的本地操作。正式发布流程见 [release-desktop-app](../SKILL.md)，参数和产物机制见 [设计文档](../../../../desktop/docs/macos-packaging-and-updates.md)。本地打包不等同于正式发布；Agent 不冷启动 Electron。
+本文件承载按需执行的本地操作。正式发布流程见 [release-desktop-app](../SKILL.md)，参数和产物机制见 [设计文档](../../../../desktop/docs/macos-packaging-and-updates.md)。本地打包不等同于正式发布；普通发布包由用户启动，Agent 可自行启动和测试本地更新联调的隔离包。
 
 ## 本地打包
 
@@ -16,7 +16,7 @@ pnpm --dir desktop package:mac
 pnpm --dir desktop package:mac --dir
 ```
 
-正式签名打包需显式提供设计文档 [CI 配置](../../../../desktop/docs/macos-packaging-and-updates.md#ci-配置) 对应的本地环境变量。证书名须为完整的 `Developer ID Application: <姓名> (<Team ID>)`，与 Team ID 一致；缺少配置不得回退到开发证书或测试密钥。
+正式签名打包需显式提供设计文档 [CI 配置](../../../../desktop/docs/macos-release-ci.md#ci-配置) 对应的本地环境变量。证书名须为完整的 `Developer ID Application: <姓名> (<Team ID>)`，与 Team ID 一致；缺少配置不得回退到开发证书或测试密钥。
 
 ```sh
 pnpm --dir desktop package:mac --signed
@@ -34,7 +34,7 @@ node scripts/release/generate-appcast.mjs "$release_tag"
 
 `generate-appcast.mjs` 还需要可访问发布仓库的 GitHub CLI 登录态或 `GH_TOKEN`，会下载并验证最近 3 个较旧稳定版本的更新 ZIP 与签名 feed。核对日志中的基线、实际 delta 数量及体积，并确认 feed 列出的 `.delta` 全部位于 `desktop/dist/`。没有历史版本或工具未生成合适补丁时，feed 仍提供完整 ZIP。
 
-基线被生成器判定不兼容时，按设计文档的 [签名与下载契约](../../../../desktop/docs/macos-packaging-and-updates.md#签名与下载契约) 核对已知边界；不要修改或重新签名历史基线来绕过生成器检查。
+基线被生成器判定不兼容时，按设计文档的 [签名与下载契约](../../../../desktop/docs/macos-release-ci.md#签名与下载契约) 核对已知边界；不要修改或重新签名历史基线来绕过生成器检查。
 
 `check-release.mjs` 还需要正式签名／公证环境变量，不用于无凭据的 ad-hoc 联调。核对 app、DMG、更新 ZIP、delta、调试 ZIP 和 feed 的版本，检查签名、公证和验签结果；生成失败不上传部分产物。
 
@@ -45,11 +45,11 @@ pnpm --dir desktop package:mac:test
 pnpm --dir desktop update:mac:serve
 ```
 
-此入口生成一套临时 Ed25519 密钥签名的两个 ad-hoc 测试版本，不需要 Developer ID、公证或手工配置密钥。测试数据与正式数据隔离，路径和实现见设计文档的 [本地两版本更新联调](../../../../desktop/docs/macos-packaging-and-updates.md#本地两版本更新联调)。测试包快捷键仍可能与开发实例冲突，先由用户正常退出开发实例。
+此入口生成一套临时 Ed25519 密钥签名的两个 ad-hoc 测试版本，不需要 Developer ID、公证或手工配置密钥。测试数据与正式数据隔离，路径和实现见设计文档的 [本地两版本更新联调](../../../../desktop/docs/macos-updates.md#本地两版本更新联调)。隔离包默认不绑定全局快捷键，无需退出开发实例。若复用的测试目录中有自定义绑定，先核对其实际注册状态。
 
 产物位于 `desktop/dist/local-update/`；已有成功测试对时准备入口拒绝覆盖。需要重做时先将该目录移到别处；新生成的包和 feed 必须成对使用。测试服务仅监听本机，不启动 Electron，可用 Ctrl-C 停止。
 
-1. 保持正常更新源运行。由用户启动 `desktop/dist/local-update/installed/XiaoWei Local Update.app` 旧版副本；或从旧版 DMG 拖至可写的 Applications 目录再启动。不要在 DMG 只读卷中更新，也不要先安装新版。
+1. 保持正常更新源运行。Agent 可用 `open "desktop/dist/local-update/installed/XiaoWei Local Update.app"` 启动旧版副本；或从旧版 DMG 拖至可写的 Applications 目录再启动。不要在 DMG 只读卷中更新，也不要先安装新版。
 2. 在关于页确认旧版本，创建可识别的测试设置、剪贴板条目或 Agent 会话，可选记录数据文件内容以便比较。
 3. 点击检查更新，核对 Sparkle 识别新版；先取消下载／安装，确认旧版可用。关闭服务检查网络失败，恢复服务后继续。
 4. 分别用下列模式检查错误显示和日志，确认损坏的 feed 或完整 ZIP 被拒绝。每次切换先停止前一个服务，并关闭上一轮 Sparkle 窗口；测试后恢复正常服务。
@@ -60,7 +60,7 @@ pnpm --dir desktop update:mac:serve
    ```
 
 5. 正常下载并安装，确认服务日志实际请求 `.delta`，应用日志先记录 `prepare-install` 与业务关闭，再由 Sparkle 替换、重启；关于页变成新版，原数据仍在，同版本检查不再提示升级。
-6. 退出测试应用，从 `test.json` 的 `oldApp` 重新复制旧版到 `installed/` 后，由用户启动并使用 `full-only` 模式重复更新，确认 feed 没有 delta、服务只收到完整 ZIP 下载。每次成功更新后都需恢复旧版副本，才能继续其他更新场景。
+6. 退出测试应用，从 `test.json` 的 `oldApp` 重新复制旧版到 `installed/` 后，启动旧版副本并使用 `full-only` 模式重复更新，确认 feed 没有 delta、服务只收到完整 ZIP 下载。每次成功更新后都需恢复旧版副本，才能继续其他更新场景。
 
    ```sh
    pnpm --dir desktop update:mac:serve full-only

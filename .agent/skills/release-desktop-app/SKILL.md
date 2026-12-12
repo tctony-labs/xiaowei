@@ -7,11 +7,11 @@ description: >-
 
 # 发布 XiaoWei 桌面 App
 
-发布设计与实现见 [macOS 打包与更新](../../../desktop/docs/macos-packaging-and-updates.md)，实际入口为 [macOS release workflow](../../../.github/workflows/macos-release.yml) 和 `scripts/release/`。当前仅发布 macOS arm64 稳定版；服务器部署使用独立的 `depoly-server` 技能。
+打包方式见 [macOS 打包与更新总览](../../../desktop/docs/macos-packaging-and-updates.md)，发布配置见 [CI 发布与更新源](../../../desktop/docs/macos-release-ci.md)，实际入口为 [macOS release workflow](../../../.github/workflows/macos-release.yml) 和 `scripts/release/`。当前仅发布 macOS arm64 稳定版；服务器部署使用独立的 `depoly-server` 技能。
 
 先明确用户要求的是准备发布、本地打包还是正式发布。正式发布先将当前分支合回 `develop`，再基于合并后的 `develop` 确定版本范围、整理更新说明并完成检查；展示这些具体内容并获得用户确认后，才推送分支和触发发布。同一份内容已确认时不重复询问。源码提交、推送和合并遵循根 [AGENTS.md](../../../AGENTS.md) 与会话授权；缺少提交授权时，先展示具体改动并请求提交授权，再继续合并。不要把仅准备文件或创建本技能解释为正式发布授权。
 
-用户另行要求本地打包、两版本更新联调、更新密钥准备、调试归档或体积核对时，读取 [本地打包与验证](references/local-validation.md) 对应章节。应用由用户冷启动，Agent 不启动 Electron 或覆盖已安装应用。
+用户另行要求本地打包、两版本更新联调、更新密钥准备、调试归档或体积核对时，读取 [本地打包与验证](references/local-validation.md) 对应章节。Agent 可自行启动和测试本地更新联调的隔离包，普通发布包由用户启动，不覆盖已安装应用。
 
 ## 1. 合回 develop 并准备版本与更新说明
 

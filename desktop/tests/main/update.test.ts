@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { createUpdateService } from "../../src/main/services/update/service.ts";
 
-function fixture(packaged = true, platform = "darwin") {
+function fixture(enabled = true, platform = "darwin") {
   const checks: boolean[] = [];
   let emit = (_event: string) => {};
   let opened = 0;
@@ -16,7 +16,7 @@ function fixture(packaged = true, platform = "darwin") {
   let prepared = 0;
   const visibility: boolean[] = [];
   const service = createUpdateService({
-    packaged,
+    enabled,
     platform,
     frameworkPath: "/test/Sparkle.framework",
     windowVisibilityChanged: (visible) => visibility.push(visible),
@@ -56,12 +56,12 @@ function fixture(packaged = true, platform = "darwin") {
 }
 
 test("updates are disabled in development and on other platforms", () => {
-  for (const [packaged, platform] of [
+  for (const [enabled, platform] of [
     [false, "darwin"],
     [true, "win32"],
     [true, "linux"],
   ] as const) {
-    const item = fixture(packaged, platform);
+    const item = fixture(enabled, platform);
     item.service.start();
     assert.equal(item.counts().opened, 0);
     assert.throws(() => item.service.check(), /unavailable/);
@@ -116,7 +116,7 @@ test("shutdown suppresses late native events and a late installation continuatio
 test("native initialization failure leaves manual checks unavailable without aborting the application", () => {
   const warning = mock.method(console, "warn", () => {});
   const service = createUpdateService({
-    packaged: true,
+    enabled: true,
     platform: "darwin",
     frameworkPath: "/missing/Sparkle.framework",
     windowVisibilityChanged() {},
@@ -140,7 +140,7 @@ test("failed application preparation blocks installation and records the failure
   let emit = (_message: string) => {};
   let resumed = false;
   const service = createUpdateService({
-    packaged: true,
+    enabled: true,
     platform: "darwin",
     frameworkPath: "/test/Sparkle.framework",
     windowVisibilityChanged() {},

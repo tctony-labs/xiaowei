@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { appIdentity } from "../../app-identity";
 import { createPaths } from "../../src/main/app/paths";
 import { emptyConfig, loadConfig, writeConfig } from "../../src/main/services/llm/config";
 
@@ -39,14 +40,34 @@ test("local update packages isolate Electron, business and Agent data from produ
   const paths = createPaths(
     appData,
     { XIAOWEI_AGENT_HOME: join(tmpdir(), "production-agent") },
-    true,
+    appIdentity("local-update"),
   );
-  const root = join(appData, "com.tctony.xiaowei.local-update");
+  const root = join(appData, "com.tctony.xiaowei/isolated/local-update");
   assert.equal(paths.electronRootDir, root);
   assert.equal(paths.database, join(root, "xiaowei/storage.sqlite"));
   assert.equal(paths.auth, join(root, "xiaowei/auth.json"));
   assert.equal(paths.xiaoweiAgentRootDir, join(root, "xiaowei/agent"));
   assert.equal(paths.models, join(root, "xiaowei/agent/models.json"));
+});
+
+test("tags share only their own data across builds", () => {
+  const appData = join(tmpdir(), "system-app-data");
+  const shared = createPaths(appData, {});
+  const inspect = createPaths(appData, {}, appIdentity("inspect"));
+  const other = createPaths(appData, {}, appIdentity("local-update"));
+  assert.deepEqual(createPaths(appData, {}, appIdentity("inspect")), inspect);
+  assert.equal(inspect.electronRootDir, join(shared.electronRootDir, "isolated/inspect"));
+  for (const key of ["database", "auth", "clipboard", "logs", "models"] as const) {
+    assert.notEqual(inspect[key], shared[key]);
+    assert.notEqual(inspect[key], other[key]);
+    assert.ok(inspect[key].startsWith(join(inspect.electronRootDir, "xiaowei/")));
+  }
+});
+
+test("invalid tags cannot alias the shared directory or escape the isolation root", () => {
+  for (const tag of ["", ".", "..", "../x", "a/b", "A", "a b", "-test", "a--b", "x-"]) {
+    assert.throws(() => appIdentity(tag), /Invalid isolation tag/);
+  }
 });
 
 test("model settings read and write the selected home, retaining the explicit file override", async (t) => {

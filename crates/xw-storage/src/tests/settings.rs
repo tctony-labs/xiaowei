@@ -458,6 +458,62 @@ async fn quick_chat_defaults_and_saved_changes_survive_reopening() {
 }
 
 #[tokio::test]
+async fn isolated_shortcuts_default_to_unbound_and_keep_saved_bindings() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("settings.sqlite");
+    let database = Arc::new(Database::open(&path).await.unwrap());
+    let isolated = SettingsService::new(database.clone(), "darwin".into(), false);
+    let regular = SettingsService::new(database.clone(), "darwin".into(), true);
+
+    let mut expected = regular.get().await.unwrap();
+    let regular_shortcuts = expected
+        .shortcuts
+        .replace(ShortcutConfiguration::default())
+        .unwrap();
+    assert_eq!(regular_shortcuts.main.unwrap().keys, ["Meta", "Space"]);
+    assert_eq!(
+        regular_shortcuts.clipboard.unwrap().keys,
+        ["Meta", "Shift", "KeyX"]
+    );
+    assert_eq!(
+        regular_shortcuts.quick_chat.unwrap().keys,
+        ["Meta", "Shift", "KeyC"]
+    );
+    assert_eq!(isolated.get().await.unwrap(), expected);
+
+    for json in [r#"{"main":["Space"]}"#, "[]"] {
+        database
+            .meta_set(KvEntry {
+                key: "setting.shortcuts".into(),
+                json: json.into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(isolated.get().await.unwrap(), expected);
+    }
+
+    database
+        .meta_set(KvEntry {
+            key: "setting.shortcuts".into(),
+            json: r#"{"quickChat":["Meta","Shift","KeyQ"]}"#.into(),
+        })
+        .await
+        .unwrap();
+    database.close().await;
+
+    let reopened = Arc::new(Database::open(&path).await.unwrap());
+    let isolated = SettingsService::new(reopened.clone(), "darwin".into(), false);
+    let shortcuts = isolated.get().await.unwrap().shortcuts.unwrap();
+    assert!(shortcuts.main.is_none());
+    assert!(shortcuts.clipboard.is_none());
+    assert_eq!(
+        shortcuts.quick_chat.unwrap().keys,
+        ["Meta", "Shift", "KeyQ"]
+    );
+    reopened.close().await;
+}
+
+#[tokio::test]
 async fn legacy_shortcuts_without_quick_chat_keep_their_bindings() {
     let directory = tempfile::tempdir().unwrap();
     let database = Arc::new(

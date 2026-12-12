@@ -10,7 +10,7 @@
 
 ## Dock 显隐与轮换
 
-- macOS Dock 图标只计入普通窗口和 [Sparkle 原生更新窗口](macos-packaging-and-updates.md)。目前普通窗口只有设置窗口。搜索、剪贴板和 Quick Chat 共用 Launcher，三种模式均排除在 Dock 显隐和窗口轮换之外。
+- macOS Dock 图标只计入普通窗口和 [Sparkle 原生更新窗口](macos-updates.md#客户端更新行为)。目前普通窗口只有设置窗口。搜索、剪贴板和 Quick Chat 共用 Launcher，三种模式均排除在 Dock 显隐和窗口轮换之外。
 - 普通窗口首次显示后计入，最小化期间保留，销毁后移出。设置窗口关闭时销毁，加载失败也会销毁。最后一个计入的窗口关闭后隐藏 Dock 图标。用户固定在 Dock 中的启动图标由 macOS 管理。
 - Dock 点击和 macOS 二次启动复用普通窗口激活入口。应用从外部激活时优先显示最近聚焦的普通窗口，应用内连续激活时按注册顺序轮换，选中最小化窗口时先恢复。候选为空时结束处理。
 - `ordinary-windows.ts` 串行协调实际显隐与目标状态。Electron 44.3.0 可能忽略 `dock.show()` 后一秒内的 `dock.hide()`，因此隐藏后若图标仍可见，会在一秒后按最新窗口状态重试。

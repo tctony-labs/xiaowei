@@ -3,7 +3,7 @@ import type { SparkleUpdater } from "xiaowei-rust";
 type Updater = Pick<SparkleUpdater, "check" | "resumeInstall" | "close">;
 
 export function createUpdateService(options: {
-  packaged: boolean;
+  enabled: boolean;
   platform: string;
   frameworkPath: string;
   open(path: string, event: (event: string) => void): Updater;
@@ -45,7 +45,7 @@ export function createUpdateService(options: {
 
   return {
     start() {
-      if (closed || updater || !options.packaged || options.platform !== "darwin") return;
+      if (closed || updater || !options.enabled || options.platform !== "darwin") return;
       try {
         updater = options.open(options.frameworkPath, event);
         console.info("Sparkle updater ready");

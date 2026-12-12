@@ -22,11 +22,7 @@ import {
   verifyUpdateKeyPair,
 } from "../release/check-release.mjs";
 import { generateAppcast } from "../release/generate-appcast.mjs";
-import {
-  localUpdateAppId,
-  localUpdateName,
-  localUpdateOrigin,
-} from "../release/local-update-config.mjs";
+import { localUpdateOrigin, localUpdateTag } from "../release/local-update-config.mjs";
 import { createLocalUpdateServer } from "../release/local-update-server.mjs";
 import { packageMac } from "../release/package-mac.mjs";
 import { readReleaseNotes } from "../release/release-notes.mjs";
@@ -786,25 +782,37 @@ test("packaging keeps local HTTP and test identity out of production and enables
     PATH: process.env.PATH,
     SPARKLE_ED_PUBLIC_KEY: key.subarray(-32).toString("base64"),
     XIAOWEI_MAC_SIGNED: "0",
-    XIAOWEI_LOCAL_UPDATE_VERSION: "0.1.1",
   };
-  for (const local of [false, true]) {
-    const configPath = new URL(
-      `../../desktop/electron-builder.mac${local ? "-test" : ""}.cjs`,
-      import.meta.url,
-    );
+  const configPath = new URL("../../desktop/electron-builder.mac.cjs", import.meta.url);
+  for (const tag of [undefined, localUpdateTag, "inspect"]) {
+    const local = tag === localUpdateTag;
+    const environment = { ...env };
+    if (tag) environment.XIAOWEI_MAC_TAG = tag;
+    if (local) environment.XIAOWEI_LOCAL_UPDATE_VERSION = "0.1.1";
+    if (tag === "inspect") delete environment.SPARKLE_ED_PUBLIC_KEY;
     const result = spawnSync(
       process.execPath,
       [
         "-e",
         `process.stdout.write(JSON.stringify(require(${JSON.stringify(fileURLToPath(configPath))})))`,
       ],
-      { encoding: "utf8", env },
+      { encoding: "utf8", env: environment },
     );
     assert.equal(result.status, 0, result.stderr);
     const config = JSON.parse(result.stdout);
     assert.equal(config.mac.identity, "-");
     assert.equal(config.mac.hardenedRuntime, false);
+    assert.equal(config.extraMetadata?.xiaoweiTag, tag);
+    if (tag === "inspect") {
+      assert.equal(config.appId, "com.tctony.xiaowei.inspect");
+      assert.equal(config.productName, "XiaoWei Inspect");
+      assert.equal(config.extraMetadata.localUpdate, false);
+      assert.equal(config.mac.extendInfo.SUFeedURL, undefined);
+      assert.equal(config.mac.extendInfo.NSAppTransportSecurity, undefined);
+      assert.deepEqual(config.extraFiles, []);
+      assert.ok(config.directories.output.endsWith("/dist/isolated/inspect"));
+      continue;
+    }
     assert.equal(config.mac.extendInfo.SURequireSignedFeed, true);
     assert.equal(config.mac.extendInfo.SUVerifyUpdateBeforeExtraction, true);
     const ignored = (path) =>
@@ -821,9 +829,11 @@ test("packaging keeps local HTTP and test identity out of production and enables
     assert.ok(
       !ignored("App.app/Contents/Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt"),
     );
-    assert.equal(config.appId, local ? localUpdateAppId : "com.tctony.xiaowei");
+    assert.equal(config.appId, local ? "com.tctony.xiaowei.local-update" : "com.tctony.xiaowei");
     if (local) {
-      assert.equal(config.productName, localUpdateName);
+      assert.equal(config.productName, "XiaoWei Local Update");
+      assert.equal(config.extraMetadata.localUpdate, true);
+      assert.ok(config.directories.output.endsWith("/dist/local-update/0.1.1"));
       assert.equal(config.extraMetadata.version, "0.1.1");
       assert.equal(config.mac.extendInfo.SUFeedURL, `${localUpdateOrigin}/appcast.xml`);
       assert.deepEqual(config.mac.extendInfo.NSAppTransportSecurity, {
@@ -834,6 +844,17 @@ test("packaging keeps local HTTP and test identity out of production and enables
       assert.match(config.mac.extendInfo.SUFeedURL, /^https:\/\/github.com\//);
     }
   }
+});
+
+test("package CLI rejects unsafe, missing and duplicate tags before building", macOnly, () => {
+  const script = fileURLToPath(new URL("../release/package-mac.mjs", import.meta.url));
+  for (const args of [["--tag"], ["--tag", "../x"], ["--tag", ""], ["--tag=x", "--tag=y"]]) {
+    const result = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /tag/i);
+  }
+  assert.throws(() => packageMac({ tag: "inspect", signed: true }), /Developer ID/);
+  assert.throws(() => packageMac({ tag: "inspect", localVersion: "0.1.2" }), /local-update tag/);
 });
 
 test("local HTTP source serves exact signed bytes, failure scenarios and no unrelated files", async (t) => {

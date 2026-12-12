@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { open, utimes } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { create } from "@bufbuild/protobuf";
@@ -13,6 +13,7 @@ import {
   setWindowCanJoinAllSpaces,
   windowSpaceState,
 } from "xiaowei-rust";
+import { appIdentity } from "../../../app-identity";
 import { startApplicationInspect } from "../services/inspect/host";
 import { loadConfig } from "../services/llm/config";
 import { createShortcutRegistry } from "../services/shortcuts/registry";
@@ -40,8 +41,13 @@ export function startApplication(moduleDir: string): void {
   let inspect: Awaited<ReturnType<typeof startApplicationInspect>> | undefined;
   let shutdownComplete = false;
   let shutdown: Promise<void> | undefined;
+
+  const metadata = app.isPackaged
+    ? JSON.parse(readFileSync(join(app.getAppPath(), "package.json"), "utf8"))
+    : {};
+  const identity = appIdentity(metadata.xiaoweiTag);
   const updates = createUpdateService({
-    packaged: app.isPackaged,
+    enabled: app.isPackaged && (!identity.tag || metadata.localUpdate === true),
     platform: process.platform,
     frameworkPath: app.isPackaged
       ? join(process.resourcesPath, "../Frameworks/Sparkle.framework")
@@ -107,10 +113,9 @@ export function startApplication(moduleDir: string): void {
     clipboard: () => launcher.openMode("clipboard"),
   });
 
-  const localUpdateTest = app.isPackaged && app.getName() === "XiaoWei Local Update";
-  app.setName(localUpdateTest ? "XiaoWei Local Update" : "XiaoWei");
-  app.setAppUserModelId(localUpdateTest ? "com.tctony.xiaowei.local-update" : "com.tctony.xiaowei");
-  const paths = createPaths(app.getPath("appData"), process.env, localUpdateTest);
+  app.setName(identity.productName);
+  app.setAppUserModelId(identity.appId);
+  const paths = createPaths(app.getPath("appData"), process.env, identity);
   mkdirSync(paths.electronRootDir, { recursive: true });
   app.setPath("userData", paths.electronRootDir);
 
@@ -139,7 +144,7 @@ export function startApplication(moduleDir: string): void {
     console.info("Application starting", {
       version: app.getVersion(),
       logs: paths.logs,
-      localUpdateTest,
+      isolationTag: identity.tag,
     });
     app.on("will-quit", () => console.info("Application stopping"));
     app.on(
@@ -153,7 +158,7 @@ export function startApplication(moduleDir: string): void {
         installMenu(async () => {
           await settingsWindow.open();
         });
-        const models = await loadConfig(localUpdateTest ? {} : process.env, paths.models);
+        const models = await loadConfig(identity.tag ? {} : process.env, paths.models);
         console.debug("Application module paths resolved", {
           agent: paths.xiaoweiAgentRootDir,
           models: models.path,
@@ -167,6 +172,7 @@ export function startApplication(moduleDir: string): void {
           {
             development: !app.isPackaged && Boolean(process.env.ELECTRON_RENDERER_URL),
             platform: process.platform,
+            useDefaultShortcuts: !identity.tag,
             openExternal: (url) => shell.openExternal(url),
             writeText: (text) => clipboard.writeText(text),
             async restart() {

@@ -25,6 +25,7 @@
 仓库开发与排障流程位于 `.agent/skills/`，约定见 [`.agent/skills/README.md`](.agent/skills/README.md)。命中对应任务时，先完整读取该 `SKILL.md`。
 
 - [manage-dev-instances](.agent/skills/manage-dev-instances/SKILL.md)：检查当前工作区的客户端与 Go 服务端开发实例、查询日志、启动桌面 App 或重启已有实例时使用。
+- [test-isolated-app](.agent/skills/test-isolated-app/SKILL.md)：开发中需要隔离 macOS 桌面 App 的运行数据、按 tag 打包验收或重置指定 tag 的运行数据时使用。Agent 可自行启动和测试隔离包。
 - [inspect-running-app](.agent/skills/inspect-running-app/SKILL.md)：通过配套 CLI 和本地 socket 检查工作区或 macOS App 实例的窗口、焦点、Dock、模式和快捷键，或执行任务授权的显示／收起；隐藏窗口也可查询。
 - [maintain-gateway-contract](.agent/skills/maintain-gateway-contract/SKILL.md)：修改业务 proto service／消息、Rust 模块依赖的 service、Gateway handler 或 typed client 调用时使用；覆盖生成、接入和验证。
 - [maintain-agent-session](.agent/skills/maintain-agent-session/SKILL.md)：用户要求查看或清理 Agent 会话数据时使用；`Workflow Inpsect` 按 session ID 定位 SQLite／JSONL 数据，`Workflow Clean` 离线清理会话历史。
@@ -33,7 +34,7 @@
 
 ## 运行实例
 
-- 需要冷启动桌面 App 时，Agent 先向用户说明目标工作区、启动命令和对现有实例的影响，获得明确授权后才可执行 `just start`。
+- 需要冷启动开发版桌面 App 时，Agent 先向用户说明目标工作区、启动命令和对现有实例的影响，获得明确授权后才可执行 `just start`。
 - 主工作区和项目 `worktrees/` 下的常驻工作区，在对应的 cmux 工作区中新建终端 tab 启动桌面 App，检查、日志和重启优先使用该 console。临时工作区的桌面 App 由 Agent 管理后台进程，使用配套 CLI、进程信息和自己的终端会话检查、读日志及重启，不操作 cmux。具体步骤见 [manage-dev-instances](.agent/skills/manage-dev-instances/SKILL.md)。
 - `just start` 使用全局 `~/.xiaowei/.dev.pid`，会停止其中记录的旧开发实例及其子进程，再启动当前工作区；可能影响其他工作区，与旧 `xiaowei-next` 共用此 PID 文件。
 - 本地 Go 服务端由用户在目标工作区的交互终端自行执行 `just server`。保留该终端的 TTY，用于确认 HTTP 端口接管和按 `r` 重启 Go。退出服务端不会停止共享 PostgreSQL，数据库通过 `just db start|stop|restart|status` 独立管理。具体行为见 [服务端本地开发](server/README.md#本地开发)。

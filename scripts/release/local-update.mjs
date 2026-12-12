@@ -2,11 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { generateAppcast } from "./generate-appcast.mjs";
-import {
-  localUpdateDirectory,
-  localUpdateName,
-  localUpdateOrigin,
-} from "./local-update-config.mjs";
+import { localUpdateDirectory, localUpdateOrigin, localUpdateTag } from "./local-update-config.mjs";
 import { packageMac } from "./package-mac.mjs";
 import { desktopDirectory, releaseVersion } from "./sparkle.mjs";
 
@@ -25,9 +21,14 @@ const key = keys.publicKey.export({ format: "der", type: "spki" }).subarray(-32)
 const seed = keys.privateKey.export({ format: "der", type: "pkcs8" }).subarray(-32);
 
 try {
-  const oldPackage = packageMac({ localVersion: oldVersion, key });
+  const oldPackage = packageMac({ tag: localUpdateTag, localVersion: oldVersion, key });
   // Only the bundle and package versions differ; reuse the exact release addons and desktop build.
-  const newPackage = packageMac({ localVersion: newVersion, key, build: false });
+  const newPackage = packageMac({
+    tag: localUpdateTag,
+    localVersion: newVersion,
+    key,
+    build: false,
+  });
   const source = join(localUpdateDirectory, "source");
   mkdirSync(source, { recursive: true });
   const archive = basename(newPackage.archive);
@@ -45,7 +46,7 @@ try {
     baselines: [{ version: oldVersion, archivePath: oldPackage.archive }],
   });
   generateAppcast({ ...update, output: join(source, "appcast-full.xml") });
-  const installedApp = join(localUpdateDirectory, "installed", `${localUpdateName}.app`);
+  const installedApp = join(localUpdateDirectory, "installed", basename(oldPackage.app));
   cpSync(oldPackage.app, installedApp, { recursive: true, verbatimSymlinks: true });
   const manifest = {
     oldVersion,

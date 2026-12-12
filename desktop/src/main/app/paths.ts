@@ -1,19 +1,18 @@
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { appIdentity, baseAppId } from "../../../app-identity";
 
 // Main owns application directories; native modules own files within their supplied directory.
 export function createPaths(
   systemAppData: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
-  localUpdateTest = false,
+  identity = appIdentity(),
 ) {
-  const electronRootDir = join(
-    systemAppData,
-    localUpdateTest ? "com.tctony.xiaowei.local-update" : "com.tctony.xiaowei",
-  );
+  const root = join(systemAppData, baseAppId);
+  const electronRootDir = identity.tag ? join(root, "isolated", identity.tag) : root;
   const xiaoweiRootDir = join(electronRootDir, "xiaowei");
 
-  const xiaoweiAgentRootDir = localUpdateTest
+  const xiaoweiAgentRootDir = identity.tag
     ? join(xiaoweiRootDir, "agent")
     : (env.XIAOWEI_AGENT_HOME ?? join(homedir(), ".xiaowei"));
   if (!isAbsolute(xiaoweiAgentRootDir))

@@ -5,7 +5,7 @@ import { extractFile, listPackage, statFile } from "@electron/asar";
 
 export const nativePackages = ["xiaowei-agent", "xiaowei-rust"];
 
-export function verifyPackageContent(app) {
+export function verifyPackageContent(app, expectedTag) {
   for (const name of ["xiaowei-inspect", "rg"]) {
     const binary = lstatSync(join(app, "Contents/Resources/bin", name), { throwIfNoEntry: false });
     if (!binary?.isFile() || (binary.mode & 0o100) === 0) {
@@ -64,6 +64,9 @@ export function verifyPackageContent(app) {
   if (required.size) throw new Error(`Missing package files: ${[...required].join(", ")}`);
 
   const metadata = JSON.parse(extractFile(archive, "package.json"));
+  if (metadata.xiaoweiTag !== expectedTag) {
+    throw new Error("Packaged isolation tag mismatch");
+  }
   if (metadata.main !== "out/main/index.js" || metadata.type !== "module") {
     throw new Error("Unexpected packaged application entry point");
   }
@@ -98,6 +101,8 @@ export function verifyPackageContent(app) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv.length !== 3) throw new Error("Usage: verify-package-content.mjs <app>");
-  verifyPackageContent(resolve(process.argv[2]));
+  if (process.argv.length < 3 || process.argv.length > 4) {
+    throw new Error("Usage: verify-package-content.mjs <app> [expected-tag]");
+  }
+  verifyPackageContent(resolve(process.argv[2]), process.argv[3]);
 }

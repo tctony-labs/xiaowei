@@ -43,7 +43,13 @@ impl Storage {
         &self,
         env: napi::Env,
         platform: String,
+        use_default_shortcuts: Option<bool>,
     ) -> napi::Result<GatewayEndpoint> {
-        gateway::create_settings_endpoint(&self.database, env, platform)
+        gateway::create_settings_endpoint(
+            &self.database,
+            env,
+            platform,
+            use_default_shortcuts.unwrap_or(true),
+        )
     }
 }
