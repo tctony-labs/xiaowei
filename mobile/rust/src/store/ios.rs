@@ -8,6 +8,22 @@ use security_framework::{
 
 use super::SERVICE;
 
+// NSH 的模拟器宿主没有 Xcode 注入的应用标识，Keychain 会返回 -34018。
+// 真机由签名配置提供标识，模拟器测试和正常运行使用各自的访问组。
+#[cfg(target_abi = "sim")]
+mod simulator {
+    #[cfg(feature = "fixture")]
+    const PLIST: &[u8; include_bytes!("fixture.entitlements").len()] =
+        include_bytes!("fixture.entitlements");
+    #[cfg(not(feature = "fixture"))]
+    const PLIST: &[u8; include_bytes!("simulator.entitlements").len()] =
+        include_bytes!("simulator.entitlements");
+
+    #[used]
+    #[unsafe(link_section = "__TEXT,__entitlements")]
+    static ENTITLEMENTS: [u8; PLIST.len()] = *PLIST;
+}
+
 pub(crate) struct Store;
 
 impl Store {

@@ -1,42 +1,49 @@
-import { keyboardFrame, mount, Scroll, Text, View } from "nsh";
+import { keyboardFrame, mount, platform, Scroll, setColorScheme, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { AccountPage } from "./src/account/AccountPage";
 import { SignInPage } from "./src/account/SignInPage";
 import { createAccountStore } from "./src/account/store";
+import { ChatPage } from "./src/chat/ChatPage";
 
 function App() {
   const account = createAccountStore();
   return (
-    <View class="flex-1 bg-background pb-[env(keyboard-inset-height)]">
-      <Scroll class="flex-1" keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled">
-        <View class="px-6 pt-[env(safe-area-inset-top)]">
-          <View class={keyboardFrame().height > 0 ? "py-4" : "min-h-[400px] justify-center py-10"}>
-            <If when={account.phase() === "starting"}>
-              <Text class="self-center text-muted-foreground">正在恢复登录…</Text>
-            </If>
-            <If when={account.phase() === "signedOut"}>
-              <SignInPage account={account} />
-            </If>
-            <If when={account.phase() === "signedIn"}>
-              <AccountPage account={account} />
-            </If>
-            <If when={account.phase() === "unavailable"}>
-              <View class="items-center gap-4">
-                <Text class="text-destructive">{account.error()}</Text>
-                <Button
-                  onPress={account.retry}
-                  class="min-h-12 justify-center rounded-lg border border-border px-5
-                    active:bg-muted"
-                >
-                  <Text class="text-foreground">重试</Text>
-                </Button>
-              </View>
-            </If>
-          </View>
+    <View class="flex-1 bg-white pt-[env(safe-area-inset-top)] pb-[env(keyboard-inset-height)]">
+      <If when={account.phase() === "starting"}>
+        <View class="flex-1 items-center justify-center">
+          <Text class="text-muted-foreground">正在恢复登录…</Text>
         </View>
-      </Scroll>
+      </If>
+      <If when={account.phase() === "signedOut"}>
+        <SignInPage account={account} />
+      </If>
+      <If when={account.phase() === "signedIn"}>
+        <If when={platform.os === "ios"}>
+          <ChatPage account={account} />
+        </If>
+        <If when={platform.os !== "ios"}>
+          <Scroll class="flex-1 bg-background" contentClass="px-6 py-10">
+            <AccountPage account={account} />
+          </Scroll>
+        </If>
+      </If>
+      <If when={account.phase() === "unavailable"}>
+        <View class="flex-1 items-center justify-center gap-4 bg-background">
+          <Text class="text-destructive">{account.error()}</Text>
+          <Button
+            onPress={account.retry}
+            class="min-h-12 justify-center rounded-lg border border-border px-5 active:bg-muted"
+          >
+            <Text class="text-foreground">重试</Text>
+          </Button>
+        </View>
+      </If>
+      <If when={!keyboardFrame().height}>
+        <View class="pb-[env(safe-area-inset-bottom)]" />
+      </If>
     </View>
   );
 }
 
+if (platform.os === "ios") setColorScheme("light");
 mount(App);

@@ -55,6 +55,11 @@ for (const name of ["src", "assets"]) {
   cpSync(join(mobile, name), join(app, name), { recursive: true });
 }
 copyFileSync(join(mobile, "tests/account-flow.tsx"), join(app, "App.test.tsx"));
+if (target === "ios") {
+  mkdirSync(join(app, "tests"), { recursive: true });
+  copyFileSync(join(mobile, "tests/ChatFixture.tsx"), join(app, "tests/ChatFixture.tsx"));
+  copyFileSync(join(mobile, "tests/chat-flow.tsx"), join(app, "Chat.test.tsx"));
+}
 
 const tools = target === "android" ? androidTools() : undefined;
 const fixture = await createFixture(fixtureBinary, Date.now(), 10008, {
@@ -66,7 +71,8 @@ try {
   if (tools) {
     await run(tools.adb, ["-s", device, "reverse", `tcp:${port}`, `tcp:${port}`]);
   }
-  await run(nshCommand(), ["test", "App.test.tsx", "--target", target, "--device", device], {
+  const tests = target === "ios" ? "." : "App.test.tsx";
+  await run(nshCommand(), ["test", tests, "--target", target, "--device", device], {
     cwd: app,
     env: { ...(tools?.env ?? process.env), XIAOWEI_NSH_FIXTURE_SERVER: fixture.url },
   });

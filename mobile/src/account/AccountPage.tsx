@@ -1,14 +1,7 @@
 import { Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { type ConnectionStatus, isConnecting } from "../ui/account";
+import { connectionLabels, isConnecting } from "../ui/account";
 import type { AccountStore } from "./store";
-
-const connectionLabels: Record<ConnectionStatus, string> = {
-  connected: "已连接",
-  connecting: "正在连接",
-  reconnecting: "正在重新连接",
-  disconnected: "未连接",
-};
 
 export function AccountPage(props: { account: AccountStore }) {
   const account = props.account;

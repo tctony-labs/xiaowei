@@ -14,6 +14,7 @@ export function createAccountStore() {
   let session: AccountSession | undefined;
   let active = false;
   let ready = false;
+  let pausePending = false;
   let closed = false;
   let transition = Promise.resolve();
   let maintenance: ReturnType<typeof setTimeout> | undefined;
@@ -97,9 +98,15 @@ export function createAccountStore() {
         if (!update || closed) {
           return;
         }
+        // pause() clears the target. Its snapshot may arrive after the app becomes active.
+        if (pausePending && update.status === "disconnected" && !update.rejected) {
+          pausePending = false;
+          continue;
+        }
         if (!active || !ready) {
           continue;
         }
+        pausePending = false;
         const previousStatus = connection();
         connection.set(update.status);
 
@@ -155,6 +162,7 @@ export function createAccountStore() {
       } catch {
         ready = false;
         if (active && !closed) {
+          connection.set("disconnected");
           if (!email()) {
             phase.set("unavailable");
           }
@@ -177,7 +185,8 @@ export function createAccountStore() {
       connectedGeneration = undefined;
       clearTimeout(maintenance);
       session?.cancel();
-      connection.set("disconnected");
+      pausePending = true;
+      connection.set("connecting");
       transition = transition.then(async () => {
         try {
           await session?.pause();

@@ -2,6 +2,8 @@
 
 小微的 iOS／Android 客户端。两端共用 Native Shell（NSH）TSX 界面，经 Rust 模块复用账号、HTTPS 和认证 WebSocket。使用小微账号的邮箱和密码登录，服务器为 `https://xiaowei.tctony.com`。账号页显示连接状态，支持重试和退出。
 
+iOS 登录或恢复成功后直接进入对话。没有消息时，页面中间显示「我能帮你做什么」。点左上角的菜单按钮展开账号侧栏，邮箱下方显示连接状态圆点和服务器地址。绿点表示已连接，断开时可点「重试连接」。点侧栏外的遮罩返回对话，草稿会保留。点侧栏底部的「退出登录」返回登录页。对话服务尚未接入，点发送会保留草稿并提示未发送。Android 登录后仍进入账号页。
+
 iOS 使用 Keychain，Android 使用 Keystore 支撑的加密存储。首次启动创建设备标识，成功登录后保存会话以供下次启动恢复。App 在后台暂停连接，回到前台恢复。
 
 移动端界面源码位于 `mobile/src/`，入口为 `mobile/App.tsx`；通用 UI 及展示逻辑放在 `mobile/src/ui/` 下，按功能组织。桌面账号界面通过 `@xiaowei/mobile/ui/account` 共用其中的纯 TypeScript 函数。NSH 专属 Rust 适配层位于 `mobile/rust/`（包名 `xiaowei-mobile-nsh`）。
@@ -40,6 +42,21 @@ iOS 真机由 NSH 打包签名，再由 Xcode 的 `devicectl` 安装与启动。
 
 Android 使用 `nsh run` 启动 Mac 上的开发服务器，经 `adb reverse` 连接手机上的开发宿主。保持 `just android` 运行，保存 TSX 时 NSH 会重新打包，将变化的模块推送给宿主。未受影响的组件保留状态。修改 Rust 模块时，NSH 重新编译并重启宿主。日志入口见[移动端日志](docs/console-logging.md)。
 
+## UI 原型开发
+
+原型和正式 App 共用 [nsh.json](nsh.json)、包名、构建配置和资源。正式入口 [App.tsx](App.tsx) 始终可运行，不加预览开关。
+
+- 已有页面直接调整正式组件。探索新页面时，在 `mobile/` 下与 `nsh.json` 同级临时创建 `Preview.tsx`，挂载需要评审的组件。通过组件参数传入模拟数据或回调，不读写真实账号。
+- 对比多个方案时，把有差异的组件临时放在 `mobile/previews/`，从 `Preview.tsx` 切换。各方案使用相同的示例数据，复用正式组件和资源。
+- 默认使用已打开的 iOS 模拟器。先用 `xcrun simctl list devices booted` 确认设备，在 `mobile/` 下执行 `nsh run Preview.tsx --target ios --device <已启动的模拟器 UDID>`。常规启动仍用仓库根目录的 `just ios`。
+- 评审通过后，把选中的实现合入 `src/`，将需要长期验证的场景转为 `tests/` 下的用例。删除临时入口、未采用的方案和仅供演示的数据，再从正式入口验收。
+
+例如，临时的 `Preview.tsx` 只需导入[对话测试入口](tests/ChatFixture.tsx)，它会挂载正式的 `Conversation`，通过 `respond` 模拟增量回复。
+
+```tsx
+import "./tests/ChatFixture";
+```
+
 ## 检查和验收
 
 如果使用自动下载的 NSH，直接调用 `nsh` 时使用仓库根下的 `target/mobile-tools/nsh-v0.8.1/nsh/bin/nsh`。
@@ -47,7 +64,8 @@ Android 使用 `nsh run` 启动 Mac 上的开发服务器，经 `adb reverse` �
 ```sh
 nsh check mobile
 cargo test -p xiaowei-mobile --locked
+node mobile/tests/verify-account.mjs --target ios --device <模拟器 UDID>
 node mobile/tests/verify-account.mjs --target android --device <设备 ID>
 ```
 
-隔离验证入口使用 Go WebSocket fixture 和独立存储命名空间，验证错密码、登录、认证连接、凭据轮换、恢复和退出。iOS 的 NSH 自动用例使用模拟器；真机验收直接用 `just ios` 打开产品 App，并在机上操作。验证打包时使用 `nsh package mobile --target ios` 或 `nsh package mobile --target android`，签名及架构参数见 [NSH 打包说明](https://github.com/longbridge/nsh/blob/v0.8.1/website/docs/packaging.md)。
+隔离验证入口使用 Go WebSocket fixture 和独立存储命名空间，验证错密码、登录、认证连接、凭据轮换、恢复和退出。iOS 的 NSH 自动用例使用模拟器，另用独立测试入口验证对话增量、停止和失败后的交互。模拟器用例与常规包使用不同的 Keychain 标识。真机验收直接用 `just ios` 打开产品 App，并在机上操作。验证打包时使用 `nsh package mobile --target ios` 或 `nsh package mobile --target android`，签名及架构参数见 [NSH 打包说明](https://github.com/longbridge/nsh/blob/v0.8.1/website/docs/packaging.md)。
