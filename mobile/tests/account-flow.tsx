@@ -29,6 +29,17 @@ test("sign in, authenticate the socket, resume the session and sign out", async 
     return button.y - password.y;
   };
   const baseline = submitOffset();
+  const localServer = "id:login.localServer";
+  expect(app.accessibility(localServer)?.checked).toBe("false");
+  await app.type("id:login.email", "other@example.test");
+  await app.type("id:login.password", "other password");
+  await app.press(localServer);
+  await app.waitUntil(() => app.enabled("id:login.submit"));
+  expect(app.accessibility(localServer)?.checked).toBe("true");
+  expect(app.value("id:login.email")).toBe("");
+  expect(app.value("id:login.password")).toBe("");
+  expect(submitOffset()).toBe(baseline);
+
   await app.press("id:login.submit");
   await app.waitFor("text:请输入有效的邮箱地址");
   expect(submitOffset()).toBe(baseline);
@@ -68,7 +79,7 @@ test("sign in, authenticate the socket, resume the session and sign out", async 
     await app.type("id:chat.input", "帮我写一张海边的明信片");
     await app.waitUntil(() => app.enabled("id:chat.send"));
     await app.press("id:chat.send");
-    await app.waitFor("text:对话服务暂未开放，消息未发送。");
+    await app.waitFor("text:对话暂时不可用，消息未发送。");
     expect(app.value("id:chat.input")).toBe("帮我写一张海边的明信片");
     expect(app.shows("id:chat.dots")).toBe(false);
     const toast = app.layout("id:chat.notice");
@@ -102,11 +113,25 @@ test("sign in, authenticate the socket, resume the session and sign out", async 
     await app.press("id:chat.send");
     await app.waitFor("id:chat.notice");
     await app.type("id:chat.input", "。");
-    await app.waitUntil(() => !app.shows("text:对话服务暂未开放，消息未发送。"));
+    await app.waitUntil(() => !app.shows("text:对话暂时不可用，消息未发送。"));
   }
+  const storage = app.storage();
   app.dispose();
 
-  const restored = await open("./App.tsx");
+  // With no saved preference the default server must not restore the local session.
+  const other = await open("./App.tsx");
+  await other.waitFor(localServer);
+  expect(other.accessibility(localServer)?.checked).toBe("false");
+  expect(other.shows("id:account.logout")).toBe(false);
+  await other.press(localServer);
+  if (ios) {
+    await other.waitFor("id:chat.input");
+    await other.press("id:chat.account");
+  }
+  await other.waitFor(connected, { timeout: 15_000 });
+  other.dispose();
+
+  const restored = await open("./App.tsx", { storage });
   if (ios) {
     await restored.waitFor("id:chat.input");
     expect(restored.shows("id:chat.connection")).toBe(false);

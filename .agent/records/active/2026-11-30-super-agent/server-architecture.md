@@ -67,21 +67,25 @@ sequenceDiagram
     participant L as Go 模型入口
     participant P as 模型供应商
     Note over G,L: 两个 Go 入口在同一进程
-    I->>G: 发送文本
-    G->>G: 验证登录和会话归属
+    I->>G: Observe 观察当前账号对话
+    G->>G: 验证登录，查找账号的主会话
     opt 首次创建
         G->>R: CreateSession
         R->>L: 按需 GetModelInfo
         L-->>R: ModelInfo
         R-->>G: session_id
     end
-    opt 尚未订阅
-        G->>R: SubscribeSession
-        R-->>G: SubscriptionReady 会话快照
-    end
+    G->>R: SubscribeSession
+    R-->>G: SubscriptionReady 会话快照
+    G-->>I: 返回会话 ID 和对话快照
+    I->>G: Send 发送文本
+    G->>G: 验证会话归属和可用模型
+    G->>R: SubscribeSession 独立跟踪本轮执行
+    R-->>G: SubscriptionReady 会话快照
     G->>R: StartRun(session_id, input_id, input)
     par 接纳响应
         R-->>G: StartRunResponse 含 run_id
+        G-->>I: 返回发送回执
     and 后台执行
         R-->>G: RunStarted
         R->>L: Generate
@@ -98,7 +102,7 @@ sequenceDiagram
     end
 ```
 
-上图展示后续接入 iOS 后的目标调用路径，两个 Go 入口共用同一条 UDS 连接。Go 先验证账号、会话和可用模型，等待 Agent 时释放模型入口需要的锁。首版每个会话只允许一轮执行。
+两个 Go 入口共用同一条 UDS 连接。Go 等待 Agent 时释放模型入口需要的锁。每个会话同时只允许一轮执行。
 
 Go 在创建与发送时提供已验证的调用来源。Rust 使用远端来源，禁止复用[桌面注册逻辑](../../../../crates/xiaowei-agent/src/gateway.rs)中的桌面身份和权限。Go 在 `StartRun` 的 `Call.context_ref` 中传入不透明的执行上下文引用，Rust 在本轮 `Generate` 的 `Call.context_ref` 中回传该引用，由 Go 关联会话和授权。该引用随已接纳的执行保留至终态，不随 `StartRun` 返回而失效。创建阶段的 `GetModelInfo` 只返回向 Agent 开放的模型元数据。禁止传递登录凭据、模型密钥或客户端自报的信任标志。供应商的 `options.session_id` 不参与授权。
 
@@ -112,11 +116,11 @@ Go 在创建与发送时提供已验证的调用来源。Rust 使用远端来源
 - **生成模型回复**。Go 按 Llm 契约发送内容块和增量，成功时依次发送 `usage`、`finished`。供应商失败只发一次 `failed`，不再发 `finished`。生成流缺少终态就结束时，保留部分文字并按失败或中断处理。iOS 只收到 Go 从 Agent 事件整理出的对话更新。
 - **停止与断线**。手机断线只解除观察，不停止已接纳的执行。用户点停止时才调用 `InterruptRun`。Rust 取消生成流，Go 将取消信号传给供应商请求。`found` 和 `cancellation_requested` 只确认中断请求，最终状态以会话事件或重新订阅的快照为准。
 - **错误与重连**。参数错误、无权访问、会话缺失、状态冲突、资源不足、服务离线分别映射到 `INVALID_ARGUMENT`、`UNAUTHORIZED`、`NOT_FOUND`、`CONFLICT`、`RESOURCE_EXHAUSTED`、`OWNER_UNAVAILABLE`。订阅掉线或消费落后时重新订阅，用首帧替换当前视图，不拼接旧增量。会话不存在时明确提示上下文不可用。
-- **避免重复生成**。创建、发送和生成均不自动重试。创建键和会话仅在当前 UDS 连接内有效。发送回执丢失后按原 `input_id` 查快照，查不到时保留结果未知状态。显式重试同一输入时沿用原 ID 和内容，禁止换 ID 自动重发。同一会话内相同 ID 搭配不同输入或配置视为冲突。
+- **避免重复生成**。创建、发送和生成均不自动重试。创建键和会话仅在当前 UDS 连接内有效。同一会话内相同 ID 搭配不同输入或配置视为冲突。iOS 收不到发送回执时保留草稿，提示用户先查看对话。手动再次发送会生成新的 `input_id`，可能重复提交已接纳的消息。
 
 ## 独立更新的边界
 
-当前[应用镜像](../../../../server/deploy/Dockerfile)只含 Go Server 和健康检查程序，[生产 Compose](../../../../server/deploy/compose.xiaowei.yaml)只有 `server` 和 `db`。拟增加 `agent` 服务、独立镜像摘要与健康检查。Go 其他业务的就绪状态不依赖 Agent 在线。独立更新要求保留方法全名、消息全名、字段编号和既有事件语义，新增字段要允许旧端缺省。上线前验证现有 Go 与新旧 Rust 的组合。
+当前[应用镜像](../../../../server/deploy/Dockerfile)只含 Go Server 和健康检查程序，[生产 Compose](../../../../server/deploy/compose.yaml)只有 `server` 和 `db`。拟增加 `agent` 服务、独立镜像摘要与健康检查。Go 其他业务的就绪状态不依赖 Agent 在线。独立更新要求保留方法全名、消息全名、字段编号和既有事件语义，新增字段要允许旧端缺省。上线前验证现有 Go 与新旧 Rust 的组合。
 
 独立重启可以保住 Go 连接，无法自动保住正在生成的回答。当前会话属于单条 UDS 连接，Agent 重启或 UDS 断线都会丢失上下文。需要跨重启接着聊时，按[现有服务端约定](../2026-10-11-server-development.md)另审 PostgreSQL 恢复方案。是否要求首版支持恢复仍待确认。
 

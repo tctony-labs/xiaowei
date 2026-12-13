@@ -18,7 +18,7 @@ export function ChatPage(props: { account: AccountStore }) {
         retry={account.retry}
         logout={account.logout}
       />
-      <Conversation />
+      <Conversation client={account.chat} />
     </View>
   );
 }

@@ -148,3 +148,132 @@ impl ConnectionStatus {
         }
     }
 }
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatInput {
+    /// Session id from the current snapshot.
+    #[prost(string, tag = "1")]
+    pub session_id: ::prost::alloc::string::String,
+    /// Nonblank text, at most 64 KiB in UTF-8.
+    #[prost(string, tag = "2")]
+    pub text: ::prost::alloc::string::String,
+}
+impl ::prost::Name for ChatInput {
+    const NAME: &'static str = "ChatInput";
+    const PACKAGE: &'static str = "xiaowei.mobile";
+    fn full_name() -> ::prost::alloc::string::String {
+        "xiaowei.mobile.ChatInput".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/xiaowei.mobile.ChatInput".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatSent {
+    #[prost(string, tag = "1")]
+    pub run_id: ::prost::alloc::string::String,
+}
+impl ::prost::Name for ChatSent {
+    const NAME: &'static str = "ChatSent";
+    const PACKAGE: &'static str = "xiaowei.mobile";
+    fn full_name() -> ::prost::alloc::string::String {
+        "xiaowei.mobile.ChatSent".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/xiaowei.mobile.ChatSent".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatStop {
+    #[prost(string, tag = "1")]
+    pub session_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub run_id: ::prost::alloc::string::String,
+}
+impl ::prost::Name for ChatStop {
+    const NAME: &'static str = "ChatStop";
+    const PACKAGE: &'static str = "xiaowei.mobile";
+    fn full_name() -> ::prost::alloc::string::String {
+        "xiaowei.mobile.ChatStop".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/xiaowei.mobile.ChatStop".into()
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ChatUpdate {
+    #[prost(string, tag = "1")]
+    pub session_id: ::prost::alloc::string::String,
+    /// The first update replaces all turns, including when empty.
+    #[prost(bool, tag = "2")]
+    pub snapshot: bool,
+    /// Oldest first for a snapshot. Otherwise replace or append one turn by run_id.
+    #[prost(message, repeated, tag = "3")]
+    pub turns: ::prost::alloc::vec::Vec<ChatTurn>,
+}
+impl ::prost::Name for ChatUpdate {
+    const NAME: &'static str = "ChatUpdate";
+    const PACKAGE: &'static str = "xiaowei.mobile";
+    fn full_name() -> ::prost::alloc::string::String {
+        "xiaowei.mobile.ChatUpdate".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/xiaowei.mobile.ChatUpdate".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatTurn {
+    #[prost(string, tag = "1")]
+    pub run_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub user: ::prost::alloc::string::String,
+    /// Complete visible text so far, including any partial answer after interruption.
+    #[prost(string, tag = "3")]
+    pub reply: ::prost::alloc::string::String,
+    #[prost(enumeration = "ChatStatus", tag = "4")]
+    pub status: i32,
+}
+impl ::prost::Name for ChatTurn {
+    const NAME: &'static str = "ChatTurn";
+    const PACKAGE: &'static str = "xiaowei.mobile";
+    fn full_name() -> ::prost::alloc::string::String {
+        "xiaowei.mobile.ChatTurn".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/xiaowei.mobile.ChatTurn".into()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ChatStatus {
+    Unspecified = 0,
+    Running = 1,
+    Done = 2,
+    Stopped = 3,
+    Failed = 4,
+}
+impl ChatStatus {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "CHAT_STATUS_UNSPECIFIED",
+            Self::Running => "CHAT_STATUS_RUNNING",
+            Self::Done => "CHAT_STATUS_DONE",
+            Self::Stopped => "CHAT_STATUS_STOPPED",
+            Self::Failed => "CHAT_STATUS_FAILED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "CHAT_STATUS_UNSPECIFIED" => Some(Self::Unspecified),
+            "CHAT_STATUS_RUNNING" => Some(Self::Running),
+            "CHAT_STATUS_DONE" => Some(Self::Done),
+            "CHAT_STATUS_STOPPED" => Some(Self::Stopped),
+            "CHAT_STATUS_FAILED" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}

@@ -76,16 +76,27 @@ const fixture = await createFixture(fixtureBinary, Date.now(), 10008, {
   scenario: "account",
   firstAccessLifetimeMs: 60_000,
 });
-const port = new URL(fixture.url).port;
+const otherServer = await createFixture(fixtureBinary, Date.now(), 10008, { scenario: "account" });
+const ports = [fixture, otherServer].map(({ url }) => `tcp:${new URL(url).port}`);
 try {
   if (tools) {
-    await run(tools.adb, ["-s", device, "reverse", `tcp:${port}`, `tcp:${port}`]);
+    for (const port of ports) {
+      await run(tools.adb, ["-s", device, "reverse", port, port]);
+    }
   }
   const tests = target === "ios" ? "." : "App.test.tsx";
   await run(nshCommand(), ["test", tests, "--target", target, "--device", device], {
     cwd: app,
-    env: { ...(tools?.env ?? process.env), XIAOWEI_NSH_FIXTURE_SERVER: fixture.url },
+    env: {
+      ...(tools?.env ?? process.env),
+      XIAOWEI_NSH_FIXTURE_SERVER: otherServer.url,
+      XIAOWEI_NSH_FIXTURE_LOCAL_SERVER: fixture.url,
+    },
   });
+  const other = otherServer.summary();
+  assert.equal(other.failed, false);
+  assert.equal(other.connections, 0);
+  assert.ok(Object.values(other.counts).every((count) => count === 0));
   const summary = fixture.summary();
   assert.equal(summary.failed, false);
   assert.equal(summary.counts.login, 2);
@@ -94,8 +105,11 @@ try {
   assert.ok(summary.connections >= 2, "Expected authenticated sockets for login and restore");
   writeFileSync(join(directory, "result.json"), JSON.stringify(summary, null, 2));
 } finally {
+  await otherServer.close();
   await fixture.close();
   if (tools) {
-    await run(tools.adb, ["-s", device, "reverse", "--remove", `tcp:${port}`]);
+    for (const port of ports) {
+      await run(tools.adb, ["-s", device, "reverse", "--remove", port]);
+    }
   }
 }

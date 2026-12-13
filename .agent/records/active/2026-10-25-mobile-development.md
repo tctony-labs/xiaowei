@@ -140,6 +140,8 @@ NSH 登录及连接已完成双平台真机验收。下一片为 03 的单服务
 
 ## Outcome
 
+2026-12-13 iOS 和 Android 调试版支持[切换本地服务器](../../../mobile/README.md#连接本地服务器)，按服务器地址隔离登录态。两端均已在模拟器验证登录流程和按 `r` 重新编译启动，Android 重启时会恢复端口转发。未在真机验证。iOS 真实模型对话验收见 [Super Agent S5b](2026-11-30-super-agent.md#outcome)。
+
 2026-12-13 [NSH 账号通信](../../../mobile/README.md#应用内通信)已迁移到 Gateway。iPhone 17 Pro 模拟器上的 3 项回归通过，包括错误密码、登录、认证连接状态回传、凭据轮换、重开恢复、退出，以及两项模拟对话用例。Rust 测试覆盖本机设备 ID、密码首尾空格和非法操作枚举。此次没有重新验收 Android 或真机。
 
 已交付的前置成果为纯 Rust xw-api 及 account 会话模块、桌面既有 Gateway／napi 接入、xiaowei-mobile 功能模块与 Swift／Kotlin 绑定。迁移与验证证据分别见[客户端 Rust 迁移](2026-10-25-mobile-development/client-rust-migration.md#outcome)和[移动接入结果](2026-10-25-mobile-development/mobile-module-interface.md#outcome)。

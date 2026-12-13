@@ -15,6 +15,7 @@ pub const MODULES: &[BindingModule] = &[
         name: "mobile/rust",
         services: &[
             "xiaowei.mobile.Account",
+            "xiaowei.mobile.Chat",
             "xiaowei.mobile.ConnectionObserver",
         ],
     },

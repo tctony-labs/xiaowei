@@ -1,5 +1,5 @@
 import { Image, type InputRef, Keyboard, keyboardFrame, Scroll, signal, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+import { Button, Input, Switch } from "nsh/base";
 import eye from "../../assets/eye.svg";
 import hide from "../../assets/hide.svg";
 import logo from "../../assets/logo.png";
@@ -12,11 +12,20 @@ export function SignInPage(props: { account: AccountStore }) {
   const password = signal("");
   const masked = signal(true);
   const validationError = signal("");
-  const displayedError = () => (account.busy() ? "" : validationError() || account.error());
+  const disabled = () => account.busy() || account.switchingServer();
+  const displayedError = () => (disabled() ? "" : validationError() || account.error());
   let passwordInput!: InputRef;
 
+  function switchServer(checked: boolean) {
+    if (disabled()) return;
+    email.set("");
+    password.set("");
+    validationError.set("");
+    account.setUseLocalServer(checked);
+  }
+
   async function submit() {
-    if (account.busy()) {
+    if (disabled()) {
       return;
     }
     const address = normalizeLoginEmail(email());
@@ -51,7 +60,7 @@ export function SignInPage(props: { account: AccountStore }) {
           <Input
             testID="login.email"
             accessibilityLabel="邮箱"
-            readonly={account.busy()}
+            readonly={disabled()}
             autoComplete="username"
             returnKeyType="next"
             onSubmit={() => passwordInput?.focus()}
@@ -62,6 +71,7 @@ export function SignInPage(props: { account: AccountStore }) {
             placeholder="name@example.com"
             value={email()}
             onChange={({ value }) => {
+              if (disabled()) return;
               email.set(value);
               validationError.set("");
             }}
@@ -73,7 +83,7 @@ export function SignInPage(props: { account: AccountStore }) {
               ref={passwordInput}
               testID="login.password"
               autoComplete="current-password"
-              readonly={account.busy()}
+              readonly={disabled()}
               returnKeyType="done"
               accessibilityLabel="密码"
               masked={masked()}
@@ -81,6 +91,7 @@ export function SignInPage(props: { account: AccountStore }) {
               placeholder="请输入密码"
               value={password()}
               onChange={({ value }) => {
+                if (disabled()) return;
                 password.set(value);
                 validationError.set("");
               }}
@@ -88,7 +99,7 @@ export function SignInPage(props: { account: AccountStore }) {
               class="h-14 flex-1 text-[17px] text-[#14243b]"
             />
             <Button
-              disabled={account.busy()}
+              disabled={disabled()}
               accessibilityLabel={masked() ? "显示密码" : "隐藏密码"}
               onPress={() => masked.set(!masked())}
               class="h-11 w-11 items-end justify-center"
@@ -99,15 +110,29 @@ export function SignInPage(props: { account: AccountStore }) {
         </View>
         <Button
           testID="login.submit"
-          disabled={account.busy()}
+          disabled={disabled()}
           class="mt-7 h-14 items-center justify-center rounded-full bg-[#0864ed]
             active:opacity-75 disabled:opacity-50"
           onPress={submit}
         >
           <Text class="text-[17px] font-semibold text-white">
-            {account.busy() ? "正在登录…" : "登录"}
+            {account.busy() && !account.switchingServer() ? "正在登录…" : "登录"}
           </Text>
         </Button>
+        <If when={account.canUseLocalServer()}>
+          <Switch
+            testID="login.localServer"
+            checked={account.useLocalServer()}
+            disabled={disabled()}
+            onChange={({ checked }) => switchServer(checked)}
+            class="mt-3 min-h-11 flex-row-reverse items-center justify-between px-2
+              disabled:opacity-50"
+            trackClass="h-7 w-12 rounded-full bg-[#c8d2e0] p-0.5 checked:bg-[#0864ed]"
+            thumbClass="size-6 rounded-full bg-white checked:translate-x-5"
+          >
+            <Text class="text-sm font-medium text-[#39465c]">连接本地服务器</Text>
+          </Switch>
+        </If>
         <If when={displayedError()}>
           <Text accessibilityLiveRegion="polite" class="mt-3 text-center text-sm text-[#bb3939]">
             {displayedError()}

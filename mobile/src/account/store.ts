@@ -1,6 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { EmptySchema } from "@bufbuild/protobuf/wkt";
-import { batch, cleanup, effect, lifecycle, platform, signal } from "nsh";
+import { appInfo, batch, cleanup, effect, lifecycle, platform, Storage, signal } from "nsh";
 import {
   AccountAction,
   AccountOperationSchema,
@@ -13,6 +13,11 @@ import { openGateway } from "../gateway";
 import type { ConnectionStatus as LinkStatus } from "../ui/account";
 
 type Gateway = Awaited<ReturnType<typeof openGateway>>;
+const localServerKey = "debug.localServer";
+
+function canUseLocalServer() {
+  return (platform.os === "ios" || platform.os === "android") && appInfo().development;
+}
 
 function linkStatus(status: ConnectionStatus): LinkStatus {
   switch (status) {
@@ -37,6 +42,8 @@ export function createAccountStore() {
   const server = signal("");
   const error = signal("");
   const busy = signal(false);
+  const useLocalServer = signal(false);
+  const switchingServer = signal(false);
   const connection = signal<LinkStatus>("disconnected");
 
   let gateway: Gateway | undefined;
@@ -44,11 +51,56 @@ export function createAccountStore() {
   let ready = false;
   let pausePending = false;
   let closed = false;
-  let transition = Promise.resolve();
+  let transition = restoreServerChoice();
   let maintenance: ReturnType<typeof setTimeout> | undefined;
   let revalidate = false;
   let connectedGeneration: bigint | undefined;
   let rejectedGeneration: bigint | undefined;
+
+  async function restoreServerChoice() {
+    if (!canUseLocalServer()) return;
+    try {
+      useLocalServer.set((await Storage.getItem(localServerKey)) === "true");
+    } catch {
+      console.warn("Could not read debug server preference");
+    }
+  }
+
+  function setUseLocalServer(local: boolean) {
+    if (
+      !canUseLocalServer() ||
+      phase() !== "signedOut" ||
+      busy() ||
+      switchingServer() ||
+      local === useLocalServer()
+    ) {
+      return;
+    }
+    const previous = gateway;
+    gateway = undefined;
+    ready = false;
+    pausePending = false;
+    revalidate = false;
+    batch(() => {
+      switchingServer.set(true);
+      useLocalServer.set(local);
+      error.set("");
+      server.set("");
+    });
+    transition = transition.then(async () => {
+      try {
+        await previous?.close();
+      } catch {
+        console.warn("Account shutdown failed");
+      }
+      try {
+        await Storage.setItem(localServerKey, String(local));
+      } catch {
+        console.warn("Could not save debug server preference");
+      }
+    });
+    void activate().finally(() => switchingServer.set(false));
+  }
 
   function apply(view: AccountView) {
     batch(() => {
@@ -157,7 +209,7 @@ export function createAccountStore() {
       }
       try {
         if (!gateway) {
-          const opened = await openGateway(observe);
+          const opened = await openGateway(useLocalServer(), observe);
           if (closed) {
             await opened.close();
             return;
@@ -169,8 +221,9 @@ export function createAccountStore() {
         }
         // Observe connection changes while Rust restores the saved target.
         ready = true;
-        const view = await gateway.account.activate(create(EmptySchema));
-        if (!closed) {
+        const current = gateway;
+        const view = await current.account.activate(create(EmptySchema));
+        if (!closed && gateway === current) {
           apply(view);
           if (active && view.email && !view.error) {
             void perform(AccountAction.RESTORE);
@@ -228,7 +281,13 @@ export function createAccountStore() {
     server,
     error,
     busy,
+    canUseLocalServer,
+    useLocalServer,
+    setUseLocalServer,
+    switchingServer,
     connection,
+    chat: () =>
+      phase() === "signedIn" && connection() === "connected" ? gateway?.chat : undefined,
     login: (address: string, password: string) =>
       run((current) =>
         current.login(

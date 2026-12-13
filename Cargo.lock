@@ -4993,6 +4993,7 @@ name = "xiaowei-mobile-nsh"
 version = "0.1.0"
 dependencies = [
  "android-native-keyring-store",
+ "futures-util",
  "keyring-core",
  "log",
  "nsh-core",

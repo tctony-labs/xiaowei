@@ -1,69 +1,138 @@
-import { batch, cleanup, signal } from "nsh";
+import { create } from "@bufbuild/protobuf";
+import { batch, cleanup, effect, signal } from "nsh";
+import { ChatStatus, type ChatTurn, ChatTurnSchema } from "proto-mobile-ts";
+import type { ChatClient } from "../gateway";
 
-type Message = { user: string; reply: string; status: "running" | "done" | "stopped" | "failed" };
+type Session = { id: string; api: ChatClient };
 
-export type Respond = (
-  text: string,
-  append: (delta: string) => void,
-  signal: AbortSignal,
-) => Promise<void>;
-
-export function createConversation(respond?: Respond) {
+export function createConversation(client: () => ChatClient | undefined) {
   const draft = signal("");
-  const messages = signal<Message[]>([]);
+  const messages = signal<ChatTurn[]>([]);
   const notice = signal("");
-  const running = () => messages().at(-1)?.status === "running";
-  let current: AbortController | undefined;
+  const request = signal<Session | undefined>(undefined);
+  const pending = () => Boolean(request());
+  const sent = signal("");
+  const running = () => messages().at(-1)?.status === ChatStatus.RUNNING;
+
+  let session: Session | undefined;
   let noticeTimeout: ReturnType<typeof setTimeout> | undefined;
 
-  function finish(status: "done" | "stopped" | "failed") {
-    const last = messages().at(-1);
-    if (last?.status !== "running") return;
-    current = undefined;
-    messages.set([...messages().slice(0, -1), { ...last, status }]);
+  function notify(message: string) {
+    clearTimeout(noticeTimeout);
+    notice.set(message);
+    noticeTimeout = setTimeout(() => notice.set(""), 3000);
   }
 
+  effect(() => {
+    const api = client();
+    if (!api) return;
+
+    let observer: AbortController;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let delay = 1000;
+    let failures = 0;
+
+    const observe = async () => {
+      observer = new AbortController();
+      const { signal } = observer;
+      try {
+        await api.observe(signal, (update) => {
+          if (signal.aborted) return;
+          if (update.snapshot) {
+            session = { id: update.sessionId, api };
+            messages.set(update.turns);
+            delay = 1000;
+            failures = 0;
+          } else if (session?.id === update.sessionId) {
+            // The native client sends whole turns, including all text received so far.
+            const turns = new Map(messages().map((turn) => [turn.runId, turn]));
+            for (const turn of update.turns) turns.set(turn.runId, turn);
+            messages.set([...turns.values()]);
+          }
+        });
+      } catch {
+        if (signal.aborted) return;
+        failures += 1;
+        if (failures === 1) {
+          console.debug("Chat observation interrupted, retrying");
+        } else if (failures === 2) {
+          console.warn("Chat observation still unavailable, retrying");
+        }
+      }
+      if (signal.aborted) return;
+      observer.abort();
+      session = undefined;
+      // Chat can restart without the account connection changing.
+      retry = setTimeout(observe, delay);
+      delay = Math.min(delay * 2, 30_000);
+    };
+
+    void observe();
+    return () => {
+      clearTimeout(retry);
+      observer.abort();
+      session = undefined;
+      request.set(undefined);
+    };
+  });
+
   async function send() {
-    const user = draft().trim();
-    if (!user || running()) return;
-    if (!respond) {
-      clearTimeout(noticeTimeout);
-      notice.set("对话服务暂未开放，消息未发送。");
-      noticeTimeout = setTimeout(() => notice.set(""), 3000);
+    const original = draft();
+    const text = original.trim();
+    if (!text || pending() || running()) return;
+    if (new TextEncoder().encode(text).length > 64 * 1024) {
+      notify("消息太长，请分段发送。");
+      return;
+    }
+    const target = session;
+    if (!target) {
+      notify("对话暂时不可用，消息未发送。");
       return;
     }
 
-    const controller = new AbortController();
-    current = controller;
-    const previous = messages();
-    let reply = "";
-
-    function append(delta: string) {
-      if (controller.signal.aborted) return;
-      reply += delta;
-      messages.set([...previous, { user, reply, status: "running" }]);
-    }
-
-    batch(() => {
-      draft.set("");
-      append("");
-    });
+    request.set(target);
+    notice.set("");
     try {
-      await respond(user, append, controller.signal);
-      if (!controller.signal.aborted) finish(reply ? "done" : "failed");
+      const runId = await target.api.send(target.id, text);
+      if (request() !== target) return;
+      batch(() => {
+        // After resubscription only the new snapshot can update history.
+        if (session === target && !messages().some((turn) => turn.runId === runId)) {
+          const turn = create(ChatTurnSchema, { runId, user: text, status: ChatStatus.RUNNING });
+          messages.set([...messages(), turn]);
+        }
+        if (draft() === original) {
+          draft.set("");
+          sent.set(runId);
+        }
+      });
     } catch {
-      if (!controller.signal.aborted) finish("failed");
+      if (request() === target) notify("发送未确认，请查看对话后重试。");
+    } finally {
+      if (request() === target) request.set(undefined);
     }
   }
 
-  function stop() {
-    current?.abort();
-    finish("stopped");
+  async function stop() {
+    const turn = messages().at(-1);
+    if (!turn || turn.status !== ChatStatus.RUNNING || pending()) return;
+    const target = session;
+    if (!target) {
+      notify("正在恢复连接，请稍后再试。");
+      return;
+    }
+
+    request.set(target);
+    try {
+      await target.api.stop(target.id, turn.runId);
+      // Only Observe can tell whether interruption or completion won.
+    } catch {
+      if (request() === target) notify("未能停止回答，请重试。");
+    } finally {
+      if (request() === target) request.set(undefined);
+    }
   }
 
-  cleanup(() => {
-    clearTimeout(noticeTimeout);
-    current?.abort();
-  });
-  return { draft, messages, notice, running, send, stop };
+  cleanup(() => clearTimeout(noticeTimeout));
+  return { draft, messages, notice, pending, sent, running, send, stop };
 }

@@ -5,8 +5,9 @@ use xiaowei_mobile::{Authentication, ConnectionSubscription, Status};
 use xw_gateway::{Client, ErrorCode, GatewayError, InvokeRegistration};
 
 use crate::account::{Account, Action, log_error};
+use crate::chat;
 use crate::gateway_binding::{
-    xiaowei_mobile_account_service as account,
+    xiaowei_mobile_account_service as account, xiaowei_mobile_chat_service as chat_api,
     xiaowei_mobile_connection_observer_service as observer,
 };
 
@@ -32,8 +33,27 @@ pub fn handlers(account: &Arc<Account>) -> Vec<InvokeRegistration> {
     let pause = account.clone();
     let login = account.clone();
     let perform = account.clone();
+    let observe = account.client.clone();
+    let send = account.client.clone();
+    let stop = account.client.clone();
+
+    let mut updates = chat_api::OBSERVE.handler(move |(), _| {
+        let client = observe.clone();
+        async move { chat::observe(&client).await }
+    });
+    // The conversation can be idle between turns.
+    updates.stream_policy.producer_idle_ms = 2_147_483_647;
 
     vec![
+        updates,
+        chat_api::SEND.handler(move |input, _| {
+            let client = send.clone();
+            async move { chat::send(&client, input).await }
+        }),
+        chat_api::STOP.handler(move |input, _| {
+            let client = stop.clone();
+            async move { chat::stop(&client, input).await }
+        }),
         account::ACTIVATE.handler(move |(), _| {
             let account = activate.clone();
             async move { account.activate().await.map_err(failure) }

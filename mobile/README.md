@@ -2,7 +2,7 @@
 
 小微的 iOS／Android 客户端。两端共用 Native Shell（NSH）TSX 界面，经 Rust 模块复用账号、HTTPS 和认证 WebSocket。使用小微账号的邮箱和密码登录，服务器为 `https://xiaowei.tctony.com`。账号页显示连接状态，支持重试和退出。
 
-iOS 登录或恢复成功后直接进入对话。没有消息时，页面中间显示「我能帮你做什么」。点左上角的菜单按钮展开账号侧栏，邮箱下方显示连接状态圆点和服务器地址。绿点表示已连接，断开时可点「重试连接」。点侧栏外的遮罩返回对话，草稿会保留。点侧栏底部的「退出登录」返回登录页。对话服务尚未接入，点发送会保留草稿并提示未发送。Android 登录后仍进入账号页。
+iOS 登录或恢复成功后直接进入对话。没有消息时，页面中间显示「我能帮你做什么」。点左上角的菜单按钮展开账号侧栏，邮箱下方显示连接状态圆点和服务器地址。绿点表示已连接，断开时可点「重试连接」。点侧栏外的遮罩返回对话，草稿会保留。点侧栏底部的「退出登录」返回登录页。发送后逐步显示回答，停止后保留已收到的文字。连接恢复后重新加载服务端会话。Android 登录后仍进入账号页。
 
 iOS 使用 Keychain，Android 使用 Keystore 支撑的加密存储。首次启动创建设备标识，成功登录后保存会话以供下次启动恢复。App 在后台暂停连接，回到前台恢复。
 
@@ -13,6 +13,7 @@ iOS 使用 Keychain，Android 使用 Keystore 支撑的加密存储。首次启�
 [TS 入口](src/gateway.ts)和 [Rust 入口](rust/src/lib.rs)共用一个进程内 Gateway。NSH 只绑定 `GatewayEndpoint` 的 `open`、`send`、`receive` 和 `close`。新增业务方法时，在[移动契约](../contracts/proto/xiaowei/mobile/)声明，新增 service 时也将全名加入 [mobile/rust 的绑定配置](../gateway/rust/business_binding_config.rs)。执行 `just gen` 后，在服务提供方注册 handler，在调用方使用生成类型和 Gateway client。无需为业务方法添加 NSH 宏。
 
 - TS 调用 Rust 的 `Account`。移动端使用单服务器，前后台切换分别调用 `Activate` 和 `Pause`。[Rust 账号模块](rust/src/account.rs)为登录补齐本机设备 ID，将请求转换成 `xiaowei.server.LoginRequest` 交给 `xiaowei-mobile`。会话令牌留在 Rust 侧。
+- iOS 对话页通过 `Chat` 观察、发送和停止。[Rust 适配层](rust/src/chat.rs) 复用登录后的认证 WebSocket 访问 [Assistant 服务](../server/agent/README.md#登录后的对话)，把快照和逐项增量转换为完整轮次。取消观察仅停止接收更新，只有显式停止才中断回答。模型配置和密钥留在 Go 服务端。
 - [Rust 观察器](rust/src/gateway.rs)从共享客户端订阅连接状态，反向调用 TS 的 `ConnectionObserver.Changed`，等 TS 确认后再取下一条。界面销毁时关闭端点并停止订阅。
 
 ## 准备
@@ -45,9 +46,18 @@ iOS 真机签名在本地 `mobile/.ios-signing.json` 设置，文件由 Git 忽�
 | `just ios -s` | `just android -s` | 改选设备并启动 |
 | `just ios <设备 ID>` | `just android <设备 ID 或 AVD 名称>` | 指定设备并保存选择 |
 
-iOS 真机由 NSH 打包签名，再由 Xcode 的 `devicectl` 安装与启动。TSX 随签名包交付，修改后再次执行 `just ios` 即可安装更新。
+在 `just ios` 或 `just android` 的交互终端直接按 `r`，在原设备重新编译并启动，无需回车或重新选设备。构建失败后可以按 `r` 重试。`Ctrl+C` 退出开发命令。
 
-Android 使用 `nsh run` 启动 Mac 上的开发服务器，经 `adb reverse` 连接手机上的开发宿主。保持 `just android` 运行，保存 TSX 时 NSH 会重新打包，将变化的模块推送给宿主。未受影响的组件保留状态。修改 Rust 模块时，NSH 重新编译并重启宿主。日志入口见[移动端日志](docs/console-logging.md)。
+iOS 模拟器和 Android 模拟器、真机使用 `nsh run`。保持开发命令运行，保存 TSX 后界面会自动刷新。Rust 改动需要重新编译并重启原生宿主，若 NSH 未自动完成，按 `r`。iOS 真机由 NSH 打包签名，再由 Xcode 的 `devicectl` 安装与启动。TSX 随签名包交付，修改 TSX 或 Rust 后都要按 `r` 重新打包安装。日志入口见[移动端日志](docs/console-logging.md)。
+
+`just ios` 在模拟器上使用 NSH 默认开发宿主 `NshDev`（`com.longbridge.nsh.host`）。真机包使用 [nsh.json](nsh.json) 中的应用标识 `com.tctony.xiaowei`、名称「小微」和图标。
+
+### 连接本地服务器
+
+先按[服务端本地开发](../server/README.md#本地开发)启动 `just server`，再在调试版登录按钮下方打开「连接本地服务器」。首次默认连接线上，调试版记住上次选择。切换时会清空表单并重新连接，登录态按服务器地址分别保存和恢复。已登录时先退出账号，再切换服务器。
+
+- iOS 模拟器直接访问 Mac 上的 `http://127.0.0.1:10001`。通过 `just ios` 安装的真机包只连接线上。
+- Android 模拟器和真机都访问 `http://127.0.0.1:10001`。`just android` 在启动和按 `r` 重启时执行 `adb -s <设备 ID> reverse tcp:10001 tcp:10001`，将设备上的连接转发到开发机。若 ADB 重连后转发消失，按 `r` 恢复。
 
 ## UI 原型开发
 
@@ -58,7 +68,7 @@ Android 使用 `nsh run` 启动 Mac 上的开发服务器，经 `adb reverse` �
 - 默认使用已打开的 iOS 模拟器。先用 `xcrun simctl list devices booted` 确认设备，在 `mobile/` 下执行 `nsh run Preview.tsx --target ios --device <已启动的模拟器 UDID>`。常规启动仍用仓库根目录的 `just ios`。
 - 评审通过后，把选中的实现合入 `src/`，将需要长期验证的场景转为 `tests/` 下的用例。删除临时入口、未采用的方案和仅供演示的数据，再从正式入口验收。
 
-例如，临时的 `Preview.tsx` 只需导入[对话测试入口](tests/ChatFixture.tsx)，它会挂载正式的 `Conversation`，通过 `respond` 模拟增量回复。
+例如，临时的 `Preview.tsx` 只需导入[对话测试入口](tests/ChatFixture.tsx)，它会挂载正式的 `Conversation`，通过测试用 `ChatClient` 模拟快照、增量、停止和失败。
 
 ```tsx
 import "./tests/ChatFixture";

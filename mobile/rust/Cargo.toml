@@ -7,6 +7,7 @@ edition = "2024"
 fixture = []
 
 [dependencies]
+futures-util = "0.3"
 log = "0.4"
 nsh-core = "=0.8.1"
 prost = { workspace = true }
@@ -14,7 +15,7 @@ proto-mobile-rs = { path = "../../contracts/out/proto-mobile-rs" }
 xw-gateway = { path = "../../gateway/rust", features = ["nsh"] }
 proto-server-rs = { path = "../../contracts/out/proto-server-rs" }
 tokio = { version = "1", features = ["sync"] }
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "v7"] }
 xiaowei-mobile = { path = "../../crates/xiaowei-mobile" }
 
 [target.'cfg(target_os = "ios")'.dependencies]

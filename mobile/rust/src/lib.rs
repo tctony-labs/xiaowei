@@ -1,4 +1,5 @@
 mod account;
+mod chat;
 mod gateway;
 mod gateway_binding;
 mod store;
@@ -17,7 +18,23 @@ const SERVER: Option<&str> = Some("https://xiaowei.tctony.com");
 #[cfg(feature = "fixture")]
 const SERVER: Option<&str> = option_env!("XIAOWEI_NSH_FIXTURE_SERVER");
 
+#[cfg(all(debug_assertions, not(feature = "fixture")))]
+const LOCAL_SERVER: Option<&str> = Some("http://127.0.0.1:10001");
+
+#[cfg(all(debug_assertions, feature = "fixture"))]
+const LOCAL_SERVER: Option<&str> = option_env!("XIAOWEI_NSH_FIXTURE_LOCAL_SERVER");
+
 type Result<T> = std::result::Result<T, String>;
+
+fn server_address(local: bool) -> Result<&'static str> {
+    if local {
+        #[cfg(debug_assertions)]
+        return LOCAL_SERVER.ok_or_else(|| "缺少本地测试服务器配置".into());
+        #[cfg(not(debug_assertions))]
+        return Err("当前版本不支持本地服务器".into());
+    }
+    SERVER.ok_or_else(|| "缺少测试服务器配置".into())
+}
 
 /// Owns the Gateway and native resources of one NSH surface.
 #[class]
@@ -44,10 +61,9 @@ impl Drop for GatewayEndpoint {
 #[class]
 impl GatewayEndpoint {
     /// Exchange service manifests. The first receive returns ready.
-    pub async fn open(hello: Vec<u8>) -> Result<Self> {
+    pub async fn open(hello: Vec<u8>, local: bool) -> Result<Self> {
         background(async move {
-            let server = SERVER.ok_or("缺少测试服务器配置")?;
-            let account = Arc::new(Account::open(server)?);
+            let account = Arc::new(Account::open(server_address(local)?)?);
             let subscription = account.client.subscribe_connection().map_err(log_error)?;
             let endpoint = Endpoint::open(&hello, gateway::handlers(&account))
                 .map_err(|error| error.to_string())?;
@@ -95,4 +111,19 @@ fn join_error(_: tokio::task::JoinError) -> String {
 #[native_module("xiaowei-mobile-nsh")]
 fn mobile(registry: &mut Registry) {
     registry.class::<GatewayEndpoint>();
+}
+
+#[cfg(all(test, not(feature = "fixture")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_target_requires_debug_build() {
+        assert_eq!(server_address(false).unwrap(), SERVER.unwrap());
+        if cfg!(debug_assertions) {
+            assert_eq!(server_address(true).unwrap(), "http://127.0.0.1:10001");
+        } else {
+            assert!(server_address(true).is_err());
+        }
+    }
 }

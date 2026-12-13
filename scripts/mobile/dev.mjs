@@ -1,9 +1,12 @@
 import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { prepareMobile } from "./prepare.mjs";
 import { config, iosProfilePath, mobile } from "./toolchain.mjs";
 
@@ -14,10 +17,6 @@ function output(program, args, options) {
     stdio: ["ignore", "pipe", "pipe"],
     ...options,
   }).trim();
-}
-
-function run(program, args, options) {
-  execFileSync(program, args, { cwd: mobile, stdio: "inherit", ...options });
 }
 
 function savedTarget(file) {
@@ -108,7 +107,8 @@ function runningAvd(adb, name) {
   for (const { id } of connectedAndroid(adb)) {
     if (!id.startsWith("emulator-")) continue;
     try {
-      const [title] = output(adb, ["-s", id, "emu", "avd", "name"], { timeout: 3000 }).split("\n");
+      const response = output(adb, ["-s", id, "emu", "avd", "name"], { timeout: 3000 });
+      const [title] = response.split(/\r?\n/);
       if (title === name) return id;
     } catch {
       // A device can disconnect between discovery and reading its name.
@@ -142,7 +142,7 @@ async function bootAndroid(tools, name) {
   throw new Error(`Android 模拟器 ${name} 未在两分钟内启动完成。`);
 }
 
-function runIosDevice(nsh, device) {
+async function runIosDevice(run, nsh, device) {
   const signingFile = join(mobile, ".ios-signing.json");
   const local = existsSync(signingFile) ? JSON.parse(readFileSync(signingFile, "utf8")) : {};
   const sign = process.env.XIAOWEI_IOS_SIGN ?? local.sign;
@@ -152,7 +152,7 @@ function runIosDevice(nsh, device) {
   }
   const directory = mkdtempSync(join(tmpdir(), "xiaowei-ipa-"));
   try {
-    run(nsh, [
+    await run(nsh, [
       "package",
       ".",
       "--target",
@@ -166,15 +166,106 @@ function runIosDevice(nsh, device) {
     ]);
     const ipa = readdirSync(directory).find((name) => name.endsWith(".ipa"));
     if (!ipa) throw new Error("iOS 构建缺少 IPA 产物。");
-    run("ditto", ["-x", "-k", join(directory, ipa), directory]);
+    await run("ditto", ["-x", "-k", join(directory, ipa), directory]);
     const payload = join(directory, "Payload");
     const bundle = readdirSync(payload).find((name) => name.endsWith(".app"));
     if (!bundle) throw new Error("iOS 安装包缺少 App。");
     const app = join(payload, bundle);
-    run("xcrun", ["devicectl", "device", "install", "app", "--device", device, app]);
-    run("xcrun", ["devicectl", "device", "process", "launch", "--device", device, config.id]);
+    await run("xcrun", ["devicectl", "device", "install", "app", "--device", device, app]);
+    await run("xcrun", [
+      "devicectl",
+      "device",
+      "process",
+      "launch",
+      "--terminate-existing",
+      "--device",
+      device,
+      config.id,
+    ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+export async function runMobileDevelopment(
+  launch,
+  { input = process.stdin, signals = process, print = console.log, spawnProcess = spawn } = {},
+) {
+  const wasRaw = input.isRaw;
+  const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const terminalEvents = ["end", "close", "error"];
+  let child;
+  let stopping = false;
+  let restarting = false;
+  let wake;
+
+  async function run(program, args, options) {
+    child = spawnProcess(program, args, {
+      cwd: mobile,
+      stdio: ["ignore", "inherit", "inherit"],
+      ...options,
+    });
+    try {
+      const [code, signal] = await once(child, "close");
+      if (code !== 0 || stopping || restarting) {
+        throw new Error(`${program} 已退出（${signal ?? code}）`);
+      }
+    } finally {
+      child = undefined;
+    }
+  }
+
+  function stop() {
+    if (stopping) return;
+    stopping = true;
+    child?.kill("SIGINT");
+    wake?.();
+  }
+
+  function onKey(text, key) {
+    if (key?.ctrl && key.name === "c") return stop();
+    if (text !== "r" || key?.meta || key?.ctrl || stopping || restarting) return;
+    restarting = true;
+    child?.kill("SIGINT");
+    wake?.();
+  }
+
+  for (const signal of stopSignals) signals.on(signal, stop);
+  if (input.isTTY) {
+    for (const event of terminalEvents) input.on(event, stop);
+    emitKeypressEvents(input);
+    input.setRawMode(true);
+    input.on("keypress", onKey);
+    input.resume();
+    print("按 r 重新编译并启动，按 Ctrl+C 退出。");
+  }
+  try {
+    while (!stopping) {
+      restarting = false;
+      try {
+        await launch(run);
+      } catch (error) {
+        if (stopping || restarting) continue;
+        if (!input.isTTY) throw error;
+        print(`${error.message}，按 r 重试。`);
+      }
+      if (!input.isTTY || stopping) break;
+      // A signed iOS installation finishes before the next keypress.
+      if (!restarting) {
+        await new Promise((resolve) => {
+          wake = resolve;
+        });
+        wake = undefined;
+      }
+    }
+  } finally {
+    for (const signal of stopSignals) signals.off(signal, stop);
+    if (input.isTTY) {
+      for (const event of terminalEvents) input.off(event, stop);
+      input.off("keypress", onKey);
+      input.pause();
+      if (!input.destroyed) input.setRawMode(Boolean(wasRaw));
+    }
   }
 }
 
@@ -203,16 +294,21 @@ async function main([platform, argument = "", ...extra]) {
 
   const device = choice.avd ? await bootAndroid(tools, choice.id) : choice.id;
   writeFileSync(file, `${choice.id}\n`);
-  if (choice.physical) {
-    runIosDevice(nsh, device);
-  } else {
-    run(nsh, ["run", ".", "--target", platform, "--device", device], { env: tools?.env });
-  }
+  await runMobileDevelopment(async (run) => {
+    if (choice.physical) return runIosDevice(run, nsh, device);
+    if (tools) {
+      output(tools.adb, ["-s", device, "reverse", "tcp:10001", "tcp:10001"], { env: tools.env });
+      console.log(`Android ${device} 已转发本地服务器端口 10001`);
+    }
+    await run(nsh, ["run", ".", "--target", platform, "--device", device], { env: tools?.env });
+  });
 }
 
-try {
-  await main(process.argv.slice(2));
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = error.status || 1;
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  try {
+    await main(process.argv.slice(2));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = error.status || 1;
+  }
 }

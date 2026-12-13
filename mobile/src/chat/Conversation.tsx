@@ -6,19 +6,19 @@ import {
   reduceMotion,
   Scroll,
   type ScrollRef,
-  signal,
   Text,
   View,
 } from "nsh";
 import { Button, Input, Toast } from "nsh/base";
+import { ChatStatus } from "proto-mobile-ts";
 import send from "../../assets/send.svg";
-import { createConversation, type Respond } from "./store";
+import type { ChatClient } from "../gateway";
+import { createConversation } from "./store";
 
 type Chat = ReturnType<typeof createConversation>;
 
 function Composer(props: { chat: Chat; submit: () => void }) {
-  const { draft, running, stop, notice } = props.chat;
-  const height = signal(42);
+  const { draft, running, stop, notice, pending } = props.chat;
   return (
     <View class="px-4 pb-2 pt-3">
       <If when={notice()}>
@@ -53,14 +53,13 @@ function Composer(props: { chat: Chat; submit: () => void }) {
           returnKeyType="send"
           submitBehavior="submit"
           multiline
-          onContentSizeChange={({ size }) => height.set(Math.min(120, Math.max(42, size.height)))}
-          style={{ height: height() }}
-          class="flex-1 px-3 py-2 text-[17px] text-[#14243b]"
+          class="min-h-[42px] max-h-[120px] flex-1 px-3 py-2 text-[17px] text-[#14243b]"
         />
         <If when={running()}>
           <Button
             testID="chat.stop"
             accessibilityLabel="停止回答"
+            disabled={pending()}
             onPress={stop}
             class="size-[42px] items-center justify-center rounded-full bg-[#14243b]"
           >
@@ -71,7 +70,7 @@ function Composer(props: { chat: Chat; submit: () => void }) {
           <Button
             testID="chat.send"
             accessibilityLabel="发送"
-            disabled={!draft().trim()}
+            disabled={pending() || !draft().trim()}
             onPress={props.submit}
             class="size-[42px] items-center justify-center rounded-full bg-[#0864ed]
               active:opacity-70 disabled:opacity-40"
@@ -125,8 +124,8 @@ function GenerationDots() {
   );
 }
 
-export function Conversation(props: { respond?: Respond }) {
-  const chat = createConversation(props.respond);
+export function Conversation(props: { client: () => ChatClient | undefined }) {
+  const chat = createConversation(props.client);
   let scroll!: ScrollRef;
 
   function showLatest() {
@@ -134,7 +133,7 @@ export function Conversation(props: { respond?: Respond }) {
   }
 
   function submit() {
-    if (chat.running() || !chat.draft().trim()) return;
+    if (chat.pending() || chat.running() || !chat.draft().trim()) return;
     void chat.send();
     Keyboard.dismiss();
   }
@@ -155,7 +154,7 @@ export function Conversation(props: { respond?: Respond }) {
               我能帮你做什么
             </Text>
           </If>
-          <Each of={chat.messages()} key="index">
+          <Each of={chat.messages()} key={(turn) => turn.runId}>
             {(message) => (
               <View class="gap-5">
                 <View
@@ -169,14 +168,14 @@ export function Conversation(props: { respond?: Respond }) {
                 <View class="gap-3">
                   <Text class="text-[17px] text-[#14243b]" style={{ lineHeight: 27 }}>
                     {message().reply}
-                    <If when={message().status === "running"}>
+                    <If when={message().status === ChatStatus.RUNNING}>
                       <GenerationDots />
                     </If>
                   </Text>
-                  <If when={message().status === "stopped"}>
+                  <If when={message().status === ChatStatus.STOPPED}>
                     <Text class="text-sm text-[#69768a]">已停止</Text>
                   </If>
-                  <If when={message().status === "failed"}>
+                  <If when={message().status === ChatStatus.FAILED}>
                     <Text class="text-sm text-[#bb3939]">回答未完成，请重新发送。</Text>
                   </If>
                 </View>
@@ -187,7 +186,7 @@ export function Conversation(props: { respond?: Respond }) {
       </Scroll>
 
       {/* iOS 收键盘时可能回填上一条内容。发送后重新挂载输入框。 */}
-      <Each of={[chat.messages().length]}>{() => <Composer chat={chat} submit={submit} />}</Each>
+      <Each of={[chat.sent()]}>{() => <Composer chat={chat} submit={submit} />}</Each>
     </View>
   );
 }

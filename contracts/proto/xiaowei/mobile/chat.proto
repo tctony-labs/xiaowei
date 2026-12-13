@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package xiaowei.mobile;
+
+import "google/protobuf/empty.proto";
+
+// The native client owns authentication and supplies the input id for each send.
+service Chat {
+  // Cancel only detaches this observer. Reopen to replace the view with a fresh snapshot.
+  rpc Observe(google.protobuf.Empty) returns (stream ChatUpdate);
+
+  // Send once. The first update may arrive before the receipt.
+  rpc Send(ChatInput) returns (ChatSent);
+
+  // Request interruption. Observe supplies the actual final state and any partial text.
+  rpc Stop(ChatStop) returns (google.protobuf.Empty);
+}
+
+message ChatInput {
+  // Session id from the current snapshot.
+  string session_id = 1;
+  // Nonblank text, at most 64 KiB in UTF-8.
+  string text = 2;
+}
+
+message ChatSent {
+  string run_id = 1;
+}
+
+message ChatStop {
+  string session_id = 1;
+  string run_id = 2;
+}
+
+message ChatUpdate {
+  string session_id = 1;
+  // The first update replaces all turns, including when empty.
+  bool snapshot = 2;
+  // Oldest first for a snapshot. Otherwise replace or append one turn by run_id.
+  repeated ChatTurn turns = 3;
+}
+
+message ChatTurn {
+  string run_id = 1;
+  string user = 2;
+  // Complete visible text so far, including any partial answer after interruption.
+  string reply = 3;
+  ChatStatus status = 4;
+}
+
+enum ChatStatus {
+  CHAT_STATUS_UNSPECIFIED = 0;
+  CHAT_STATUS_RUNNING = 1;
+  CHAT_STATUS_DONE = 2;
+  CHAT_STATUS_STOPPED = 3;
+  CHAT_STATUS_FAILED = 4;
+}

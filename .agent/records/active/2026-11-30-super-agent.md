@@ -6,7 +6,7 @@
 
 ## What
 
-iOS 界面已经确认，先把登录与对话交互接入[正式客户端](../../../mobile/README.md)。后台已确认由 Go Server 和 Rust Agent 分别发布镜像，用 Compose 一起运行。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接，两个进程已通过真实模型跑通无工具多轮对话，认证对话 API 已接入，iOS 联调和分镜像部署待完成。
+[iOS 客户端](../../../mobile/README.md)已通过登录连接接入无工具多轮对话，并与真实模型完成联调。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接。下一步用 Compose 运行 Go Server 和 Rust Agent 两个镜像，验收 Agent 独立更新。
 
 ## How
 
@@ -51,7 +51,8 @@ flowchart LR
 - [x] S4 接入[四种模型协议](../../../server/agent/README.md#模型配置)，Go 每次启动配置一个文本模型。
 - [x] S5a 接入认证对话 API，已通过真实登录和独立测试客户端验收。
 - [x] S5a.1 完善本地开发入口，联动启动、独立重启和退出 Go Server 与 Rust Agent。
-- [ ] S5b 将 iOS 现有对话界面接到认证响应流。
+- [x] S5b 将 iOS 现有对话界面接到认证响应流，完成真实模型联调。
+- [ ] S6 验收 Compose 分镜像部署和 Agent 独立更新。
 
 ### Server 实施切片
 
@@ -80,14 +81,15 @@ flowchart LR
 | S5b · iOS 联调 | 从 xw-api 经 xiaowei-mobile、NSH 接入已认证的响应流和取消，复用登录连接与已有 UI | iOS 展示增量、停止并继续追问。切后台后已接纳的回答继续执行，回前台用快照替换旧视图，不丢失或重复拼接 |
 | S6 · 分镜像独立更新 | Compose 运行 Go 和 Rust 两个镜像，共享专用 socket 目录。Go 监听，Rust 主动连接和重连 | 回答中只替换 Agent，Go 和账号连接保持，未完成回答明确中断。新 Agent 可接收下一次输入，旧请求不自动重放 |
 
-**实施顺序**。S5a 和 S5a.1 已完成，接下来做 S5b。最后用真实模型做 S6 验收。
-
-**需要提前核对的边界**
-
-- S5b 的 [WS 客户端](../../../crates/xw-api/src/websocket.rs)已有 stream，但 [方法解析](../../../crates/xw-api/src/contract.rs)和[移动端调用入口](../../../crates/xiaowei-mobile/src/lib.rs)仍需接通业务流。
-- S6 暂按内存会话估算。独立更新不保证恢复历史，若首版要求 Agent 重启后继续原对话，另拆持久化与恢复。工具、任务调度和设备协作不在首版范围内。
+S6 使用真实模型验收，暂按内存会话估算。独立更新不保证恢复历史，若首版要求 Agent 重启后继续原对话，另拆持久化与恢复。工具、任务调度和设备协作不在首版范围内。
 
 ## Outcome
+
+2026-12-13 S5b 已完成。[移动端对话](../../../mobile/rust/src/chat.rs)复用登录后的 WebSocket，通过 [NSH Gateway](../../../mobile/README.md#应用内通信)向 iOS 提供发送、观察和停止。iPhone 17 Pro 模拟器使用临时账号、独立数据库和本地配置的真实模型完成多轮对话。切后台中断观察后，服务端继续回答，回前台按快照恢复。手动停止时 Go 确认模型调用已取消，随后可以继续追问，重开 App 仍能恢复对话和停止状态。
+
+同日曾用 `com.tctony.xiaowei` 直连本地 `just server` 复验上述流程。按 `r` 重新编译并启动 App 后，登录态、部分回答和停止状态均已恢复，继续追问能正确复述首轮代号。此过程保持 Go 和 Rust 进程运行。[Server Agent](../../../server/agent/src/gateway.rs) 仍使用内存会话，未启用 rollout。复验后移除模拟器的 `xcrun` 适配，确认 `just ios` 和 `r` 均可启动 NSH 默认宿主。
+
+2026-12-13 S5b 联调前已统一[服务端配置](../../../server/docs/persistence.md#配置加载)。Go 保留单模型，固定模型引用，支持本地密钥变量和生产直接配置。开发数据库交给 Docker CLI，生产 Compose 与 Go 配置分开维护。独立 PostgreSQL、Rust Agent 联调及 Go 竞态测试通过，隔离 Compose 验证了预检查、登录、重建和备份恢复。尚未部署，首次升级须按[迁移说明](../../../server/docs/deployment.md#升级与回滚)准备候选配置。
 
 2026-12-13 S5a.1 已完成。[本地开发入口](../../../server/README.md#本地开发)统一为 `just server`。每次启动使用独立的临时 socket。Go 和 Rust 二进制直接由控制脚本管理，避免原来的脱离终端进程组残留。联调测试并入 `just test`。
 
