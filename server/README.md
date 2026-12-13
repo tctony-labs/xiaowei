@@ -6,8 +6,8 @@
 
 | 目录 | 职责 |
 | --- | --- |
-| `cmd/xiaowei-server/` | 进程入口、模块装配与启动退出 |
-| `cmd/xiaowei-healthcheck/` | 容器内 readiness 探针，检查 HTTP 状态与业务 code |
+| `cmd/server/` | 进程入口、模块装配与启动退出 |
+| `cmd/healthcheck/` | 容器内 readiness 探针，检查 HTTP 状态与业务 code |
 | `internal/config/` | 配置读取与校验 |
 | `internal/db/` | PostgreSQL 连接、迁移及用户、身份与会话存储 |
 | `internal/auth/` | 密码校验、随机登录凭据与设备会话规则 |
@@ -82,13 +82,13 @@ just server
 `just server` 默认读取 `server/config/server.yaml` 及同目录的 `.env`。其他 YAML 路径可在 `server/` 中指定，程序同样读取它旁边的可选 `.env`：
 
 ```sh
-go run ./cmd/xiaowei-server --config /path/to/server.yaml
+go run ./cmd/server --config /path/to/server.yaml
 ```
 
 仅检查配置、不连接数据库或启动 HTTP：
 
 ```sh
-go run ./cmd/xiaowei-server --config /path/to/server.yaml --check-config
+go run ./cmd/server --config /path/to/server.yaml --check-config
 ```
 
 检查复用正常启动的配置加载与静态校验，成功退出 0，失败返回非零且不输出配置秘密；数据库连通性和迁移仍由启动验收覆盖。
@@ -114,7 +114,7 @@ curl -f -X POST -H 'Content-Type: application/json' -d '{}' \
 go test ./...
 go test -race ./...
 go vet ./...
-CGO_ENABLED=0 go build -trimpath -o bin/xiaowei-server ./cmd/xiaowei-server
+CGO_ENABLED=0 go build -trimpath -o bin/xiaowei-server ./cmd/server
 ```
 
 数据库和认证集成测试需设置 `XIAOWEI_TEST_DATABASE_URL`，使用具有建库权限的专用测试连接。测试只操作自身创建的隔离数据库；认证测试通过真实 TCP HTTP 验证登录、刷新、退出及服务重启。未设置该变量时明确跳过，不能视为完整存储或认证验收。

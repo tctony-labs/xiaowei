@@ -51,7 +51,7 @@ NSH 通过 `just ios` 与 `just android` 在两端真机完成登录和认证连
 | 修改／生成 | `contracts/generate.config.json`、`contracts/README.md`、`contracts/proto/xiaowei/server/README.md`、`contracts/tests/codec.mjs`、`contracts/out/` 对应产物 | TSX 如需消费业务消息，验证现有 TS 生成产物的 NSH 打包兼容性；保留既有语言验证，登记错误码并补往返测试 |
 | 新增 | `server/internal/sync/service.go`、`pairing.go`、`changes.go` 及相邻 `*_test.go` | 库与成员权限、申请状态与中继、事务提交和分页拉取；用真实数据库和网络覆盖失败路径 |
 | 新增／修改 | `server/internal/db/sync.go`、`sync_test.go`、`migrations/<UTC>_sync.sql`；修改 `migrate.go` | 保存库、成员、公钥、申请、密文、操作去重和提交游标；登记 UTC 迁移，验证提交顺序和回滚 |
-| 新增／修改 | `server/internal/httpapi/sync.go`、`sync_test.go`；修改 `api.go`、`server/cmd/xiaowei-server/main.go` | 通过现有共享注册接入 HTTP／WS，传递已验证账号身份并装配业务服务 |
+| 新增／修改 | `server/internal/httpapi/sync.go`、`sync_test.go`；修改 `api.go`、`server/cmd/server/main.go` | 通过现有共享注册接入 HTTP／WS，传递已验证账号身份并装配业务服务 |
 | 修改 | `crates/xiaowei-mobile/Cargo.toml`、`src/lib.rs`；新增 `src/sync.rs`、`tests/sync.rs` | 组合共享核心与现有 api，管理操作、取消、暂停、恢复和存储检查点；复用单个 MobileClient |
 | 修改 | NSH Rust 模块、生成的 TS 声明与对应测试 | 在现有模块边界接入共享配对与同步操作 |
 | 新增／修改 | `crates/xiaowei-rust/napi/src/sync/mod.rs`、`gateway.rs`；修改 `Cargo.toml`、`src/lib.rs`、`src/account/mod.rs` | 注册 typed Sync 业务入口，复用既有账号客户端与上下文；由 Rust 持有业务状态和后台任务 |

@@ -187,7 +187,7 @@ export function runServerDevelopment({
   signals = process,
   print = console.log,
   startServer = () =>
-    spawn("go", ["run", "./cmd/xiaowei-server"], {
+    spawn("go", ["run", "./cmd/server"], {
       cwd: join(workspace, "server"),
       detached: true,
       stdio: ["ignore", "inherit", "inherit"],

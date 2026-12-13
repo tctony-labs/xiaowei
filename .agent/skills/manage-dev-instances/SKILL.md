@@ -24,7 +24,7 @@ cmux tree --all
 树中提供 workspace、surface 和 tty。找到候选 console 后，再核对系统进程的绝对路径、cwd 和父子关系；console 标题、workspace 名称、PID 文件、端口和日志路径都不能单独证明工作区归属。
 
 - 客户端：确认 `scripts/dev/dev.mjs`、`dev-session.mjs`、nodemon 与实际 Electron 进程的关系；控制脚本和 Electron 的 cwd 应指向当前工作区。仅有监听进程不等于客户端已经运行，构建或退出期间要分别报告状态。
-- 服务端：确认 `scripts/dev/server.mjs`、`go run ./cmd/xiaowei-server` 与实际 Go 进程的关系。Go 二进制可能位于系统临时目录或 Go 构建缓存，不能假定固定的编译产物路径；沿父子关系定位并检查 cwd。
+- 服务端：确认 `scripts/dev/server.mjs`、`go run ./cmd/server` 与实际 Go 进程的关系。Go 二进制可能位于系统临时目录或 Go 构建缓存，不能假定固定的编译产物路径；沿父子关系定位并检查 cwd。
 - 常驻工作区核对控制脚本的 stdin 与 cmux surface 是否使用同一个 tty。Go／Electron 子进程自身没有交互 tty 是正常情况。
 
 macOS 可用以下命令核对候选进程；PID 来自当前查询结果，不保存固定 PID：
