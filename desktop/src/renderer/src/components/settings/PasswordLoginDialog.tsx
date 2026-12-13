@@ -1,4 +1,3 @@
-import { canSubmitLogin, normalizeLoginEmail } from "@xiaowei/mobile/ui/account";
 import { useEffect, useRef, useState } from "react";
 import Modal, { ModalButton } from "../Modal";
 
@@ -19,7 +18,7 @@ export function PasswordLoginDialog({
   const [password, setPassword] = useState("");
   const emailRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  const canSubmit = canSubmitLogin(email, password, pending);
+  const canSubmit = Boolean(email.trim() && password && !pending);
 
   useEffect(() => {
     emailRef.current?.focus();
@@ -59,7 +58,7 @@ export function PasswordLoginDialog({
         aria-busy={pending}
         onSubmit={(event) => {
           event.preventDefault();
-          if (canSubmit) onSubmit(normalizeLoginEmail(email), password);
+          if (canSubmit) onSubmit(email.trim(), password);
         }}
       >
         <div className="text-[12px]">

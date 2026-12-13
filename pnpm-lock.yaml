@@ -290,9 +290,6 @@ importers:
 
   desktop:
     dependencies:
-      '@xiaowei/mobile':
-        specifier: workspace:*
-        version: link:../mobile
       xiaowei-agent:
         specifier: workspace:*
         version: link:../crates/xiaowei-agent/napi

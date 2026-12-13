@@ -19,7 +19,6 @@
     "storybook:build": "storybook build --disable-telemetry"
   },
   "dependencies": {
-    "@xiaowei/mobile": "workspace:*",
     "xiaowei-agent": "workspace:*",
     "xiaowei-rust": "workspace:*"
   },

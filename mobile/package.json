@@ -7,8 +7,5 @@
     "@bufbuild/protobuf": "catalog:",
     "proto-mobile-ts": "workspace:*",
     "xiaowei-gateway": "workspace:*"
-  },
-  "exports": {
-    "./ui/account": "./src/ui/account.ts"
   }
 }

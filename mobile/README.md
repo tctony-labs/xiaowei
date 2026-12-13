@@ -6,7 +6,7 @@ iOS 登录或恢复成功后直接进入对话。没有消息时，页面中间�
 
 iOS 使用 Keychain，Android 使用 Keystore 支撑的加密存储。首次启动创建设备标识，成功登录后保存会话以供下次启动恢复。App 在后台暂停连接，回到前台恢复。
 
-移动端界面源码位于 `mobile/src/`，入口为 `mobile/App.tsx`；通用 UI 及展示逻辑放在 `mobile/src/ui/` 下，按功能组织。桌面账号界面通过 `@xiaowei/mobile/ui/account` 共用其中的纯 TypeScript 函数。NSH 专属 Rust 适配层位于 `mobile/rust/`（包名 `xiaowei-mobile-nsh`）。
+移动端界面源码位于 `mobile/src/`，入口为 `mobile/App.tsx`；移动端共用的 UI 及展示逻辑放在 `mobile/src/ui/` 下，按功能组织。桌面端和移动端各自维护登录与连接状态展示，桌面构建无需准备 NSH 环境。NSH 专属 Rust 适配层位于 `mobile/rust/`（包名 `xiaowei-mobile-nsh`）。
 
 ## 应用内通信
 

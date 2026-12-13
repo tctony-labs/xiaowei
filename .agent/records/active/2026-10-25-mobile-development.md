@@ -49,11 +49,11 @@ iOS 对话界面与后续联调进度见 [Super Agent](2026-11-30-super-agent.md
 
 ### NSH 移动技术栈
 
-采用 NSH 0.8.1 的 TSX + Rust 模式。iOS 通过 UIKit 渲染，Android 通过原生 View 渲染，两端共用移动页面。前端优先从桌面登录和账号页提取可复用的类型、纯函数和展示规则，共用交互与设计，并用 NSH 组件和 signals 实现移动页面。现有 React Hooks、DOM／CSS 和 Electron 接口的依赖在移植时按 NSH 的运行时与平台 API 适配。[NSH 项目](https://github.com/longbridge/nsh) · [NSH 响应式模型](https://nsh.dev/docs/reactivity)
+采用 NSH 0.8.1 的 TSX + Rust 模式。iOS 通过 UIKit 渲染，Android 通过原生 View 渲染，两端共用移动页面。前端参考桌面登录和账号页的交互与设计，用 NSH 组件和 signals 实现移动页面。现有 React Hooks、DOM／CSS 和 Electron 接口的依赖在移植时按 NSH 的运行时与平台 API 适配。[NSH 项目](https://github.com/longbridge/nsh) · [NSH 响应式模型](https://nsh.dev/docs/reactivity)
 
 | 能力 | 分工 | 接入边界 |
 | --- | --- | --- |
-| 登录与账号界面 | NSH TSX | 共用 UI 放在 `mobile/src/ui/`。桌面经 `@xiaowei/mobile/ui/account` 复用邮箱规范化、提交条件及连接状态判断 |
+| 登录与账号界面 | NSH TSX | 移动端共用 UI 放在 `mobile/src/ui/`。两端分别维护邮箱规范化、提交条件及连接状态判断 |
 | Rust 业务与 TSX 调用 | `xiaowei-mobile-nsh` → `xiaowei-mobile` → `xw-api` | NSH 从 Rust 签名生成通用端点声明，TS 与 Rust 在端点上双向调用 Gateway 服务 |
 | 消息与 API | [移动契约](../../../contracts/proto/xiaowei/mobile/account.proto)生成 `proto-mobile-ts` 和 `proto-mobile-rs` | 本地账号接口按各端需求定义，Rust 移动账号层将登录参数转换为共享的 `xiaowei.server.LoginRequest` |
 | 安全存储 | iOS Keychain；Android Keystore 支撑的加密存储 | NSH 新装后创建设备 ID，保存本次登录的会话；分别验证读写、访问条件、备份与失效行为 |
@@ -139,6 +139,8 @@ iOS 模拟器的 NSH 宿主最初缺少应用标识，读取 Keychain 返回 `-3
 NSH 登录及连接已完成双平台真机验收。下一片为 03 的单服务器方案与协议定案，初始化端仍待评估。[实施顺序与任务拆分](../../plans/2026-10-25-mobile-development/00-implementation-order.md)
 
 ## Outcome
+
+2026-12-13 解除桌面对移动应用包的依赖。原有账号页面引用会让 Vite 在桌面构建时读取 NSH 生成的 TypeScript 配置，干净检出时缺少该文件。移除跨应用导出后，桌面完整测试在没有该配置的环境中通过。移动端类型检查通过。
 
 2026-12-13 iOS 和 Android 调试版支持[切换本地服务器](../../../mobile/README.md#连接本地服务器)，按服务器地址隔离登录态。两端均已在模拟器验证登录流程和按 `r` 重新编译启动，Android 重启时会恢复端口转发。未在真机验证。iOS 真实模型对话验收见 [Super Agent S5b](2026-11-30-super-agent.md#outcome)。
 
