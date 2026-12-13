@@ -36,6 +36,8 @@ remote transport 替换时先使旧 delivery 闭包失效，再重建 persistent
 
 保留 `Connection` 并通过 `client()` 发起调用，handler 内可使用注入的 client 反向调用。等待 `closed()` 可感知断线。`close()` 或释放 Connection 会结束连接。参考[跨进程示例](examples/uds_fixture.rs)。
 
+默认拒绝非空的 `context_ref`。宿主用 `CallContext::accept_reference` 指定可接收引用的路由，handler 用 `client.context().reference()` 读取。引用最多 64 KiB，不能替代调用权限。带引用的上下文发起反向调用也会附上该引用，宿主可以重新构造受限上下文，用 `with_reference` 仅为指定客户端设置引用。
+
 通过流式方法的 `handler` 注册按需产生数据的源，用 `stream` 打开响应流。读取使用 `StreamExt::next`。取消 RPC、丢弃正在开流的 future 或提前释放响应流，都会通知对端停止对应操作。即使调用方没有继续读取，连接关闭也会释放空闲流。
 
 ## NSH 通信接入与关闭

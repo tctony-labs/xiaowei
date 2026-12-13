@@ -15,11 +15,9 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-var methods = agent.File_xiaowei_agent_proto.Services().ByName("Agent").Methods()
-var create = gw.RouteFor(methods.ByName("CreateSession"))
-
 type Server struct {
 	listener *net.UnixListener
+	generate llm.GenerateFunc
 	cancel   context.CancelFunc
 	done     chan struct{}
 	mu       sync.Mutex
@@ -27,18 +25,30 @@ type Server struct {
 }
 
 type connection struct {
+	create    *pb.Route
+	start     *pb.Route
+	interrupt *pb.Route
+	subscribe *pb.Route
+
 	peer   *gw.Peer
+	models *llm.Service
 	mu     sync.Mutex
 	owners map[string]string
 }
 
 func Listen(path string) (*Server, error) {
+	return listen(path, llm.TestModel)
+}
+
+func listen(path string, generate llm.GenerateFunc) (*Server, error) {
 	listener, err := gw.Listen(path)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{listener: listener, cancel: cancel, done: make(chan struct{})}
+	s := &Server{
+		listener: listener, cancel: cancel, done: make(chan struct{}), generate: generate,
+	}
 	go s.accept(ctx)
 	return s, nil
 }
@@ -68,18 +78,33 @@ func (s *Server) accept(ctx context.Context) {
 			socket.Close()
 			continue
 		}
+		methods := agent.File_xiaowei_agent_proto.Services().ByName("Agent").Methods()
+		c := &connection{
+			create:    gw.RouteFor(methods.ByName("CreateSession")),
+			start:     gw.RouteFor(methods.ByName("StartRun")),
+			interrupt: gw.RouteFor(methods.ByName("InterruptRun")),
+			subscribe: gw.RouteFor(methods.ByName("SubscribeSession")),
+			models:    llm.New(s.generate),
+			owners:    make(map[string]string),
+		}
 		handshake, cancel := context.WithTimeout(ctx, 5*time.Second)
 		peer, err := gw.Accept(handshake, socket, gw.Services{
-			Exports:  llm.Methods(),
-			Required: []gw.Requirement{{Route: create}},
+			Exports: c.models.Methods(),
+			Required: []gw.Requirement{
+				{Route: c.create},
+				{Route: c.subscribe, Kind: pb.MethodKind_METHOD_KIND_SERVER_STREAMING},
+				{Route: c.start},
+				{Route: c.interrupt},
+			},
 		})
 		cancel()
 		if err != nil {
 			slog.Warn("Agent handshake rejected", "error", err)
 			continue
 		}
+		c.peer = peer
 		s.mu.Lock()
-		s.active = &connection{peer: peer, owners: make(map[string]string)}
+		s.active = c
 		s.mu.Unlock()
 		slog.Info("Agent connected")
 		go func() {
@@ -111,12 +136,14 @@ func unavailable() error {
 	return &gw.Error{Code: "OWNER_UNAVAILABLE", Message: "agent offline"}
 }
 
-func (c *connection) invoke(ctx context.Context, route *pb.Route, in, out proto.Message) error {
+func (c *connection) invoke(
+	ctx context.Context, route *pb.Route, ref []byte, in, out proto.Message,
+) error {
 	data, err := proto.Marshal(in)
 	if err != nil {
 		return err
 	}
-	result, err := c.peer.Invoke(ctx, &pb.Call{Route: route, Payload: data})
+	result, err := c.peer.Invoke(ctx, &pb.Call{Route: route, Payload: data, ContextRef: ref})
 	if err != nil {
 		return err
 	}
@@ -135,7 +162,7 @@ func (s *Server) Create(
 		return nil, &gw.Error{Code: "UNAUTHORIZED", Message: "account required"}
 	}
 	var result agent.CreateSessionResponse
-	err := c.invoke(ctx, create, &agent.CreateSessionRequest{
+	err := c.invoke(ctx, c.create, nil, &agent.CreateSessionRequest{
 		ClientRequestId: requestID, Config: &agent.AgentModelConfig{ModelRef: llm.ModelRef},
 	}, &result)
 	if err != nil {

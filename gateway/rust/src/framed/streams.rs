@@ -28,12 +28,12 @@ impl Endpoint {
         }
         let weak = Arc::downgrade(self);
         self.registry.set_remote_stream_for_owner(
-            Arc::new(move |route, payload, _| {
+            Arc::new(move |route, payload, context| {
                 let endpoint = weak.upgrade();
                 Box::pin(async move {
                     endpoint
                         .ok_or_else(closed)?
-                        .open_remote(route, payload)
+                        .open_remote(route, payload, context)
                         .await
                 })
             }),
@@ -48,12 +48,6 @@ impl Endpoint {
         id: String,
         call: pb::Call,
     ) -> Result<(), GatewayError> {
-        if !call.context_ref.is_empty() {
-            return self.reply(
-                id,
-                failure(error(ErrorCode::Unauthorized, "unknown context")),
-            );
-        }
         if call.service_options.is_some() {
             return self.reply(
                 id,
@@ -65,6 +59,10 @@ impl Endpoint {
         }
         let route = match wire::route(call.route, MethodKind::ServerStreaming) {
             Ok(route) => route,
+            Err(err) => return self.reply(id, failure(err)),
+        };
+        let context = match self.peer.inbound(&route.name, call.context_ref) {
+            Ok(context) => context,
             Err(err) => return self.reply(id, failure(err)),
         };
         let Some(policy) = self.policies.get(&route.name).cloned() else {
@@ -88,12 +86,10 @@ impl Endpoint {
         }
         let endpoint = self.clone();
         self.runtime.spawn(async move {
-            let opening = endpoint.registry.open_stream(
-                &route,
-                call.payload,
-                endpoint.peer.clone(),
-                Some(&endpoint.owner),
-            );
+            let opening =
+                endpoint
+                    .registry
+                    .open_stream(&route, call.payload, context, Some(&endpoint.owner));
             let opened = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => Err(crate::rpc::cancelled()),
@@ -198,6 +194,7 @@ impl Endpoint {
         self: Arc<Self>,
         route: Route,
         payload: Vec<u8>,
+        context: crate::CallContext,
     ) -> Result<RemoteOpen, GatewayError> {
         let entry = self
             .imports
@@ -214,6 +211,7 @@ impl Endpoint {
         let call = Body::StreamOpen(pb::Call {
             route: Some(wire::encode_route(route)),
             payload,
+            context_ref: context.reference().to_vec(),
             ..Default::default()
         });
         let mut remote = Remote {

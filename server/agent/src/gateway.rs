@@ -1,5 +1,7 @@
 use std::sync::{Arc, OnceLock};
 
+use futures_util::stream;
+use xw_agent::protocol::agent_user_input::Content;
 use xw_agent::{AgentError, AgentService, InputSource, SourceKind};
 use xw_gateway::{CallContext, ErrorCode, GatewayError, uds};
 
@@ -26,8 +28,17 @@ fn source() -> InputSource {
     }
 }
 
+fn current(service: &OnceLock<AgentService>) -> Result<&AgentService, GatewayError> {
+    service
+        .get()
+        .ok_or_else(|| GatewayError::new(ErrorCode::NotFound, "session missing"))
+}
+
 pub fn services() -> uds::Services {
     let service = Arc::new(OnceLock::new());
+    let start = service.clone();
+    let interrupt = service.clone();
+    let subscribe = service.clone();
     let create = api::CREATE_SESSION.handler(move |request, client| {
         let service = service.clone();
         async move {
@@ -44,11 +55,64 @@ pub fn services() -> uds::Services {
                 .map_err(failure)
         }
     });
-    let handlers = vec![create];
+    let start = api::START_RUN.handler(move |request, client| {
+        let service = start.clone();
+        async move {
+            if client.context().reference().len() != 32 {
+                return Err(GatewayError::new(
+                    ErrorCode::Unauthorized,
+                    "missing run context",
+                ));
+            }
+            if request.config.is_some()
+                || request
+                    .input
+                    .iter()
+                    .any(|i| !matches!(i.content, Some(Content::Text(_))))
+            {
+                return Err(GatewayError::new(
+                    ErrorCode::InvalidArgument,
+                    "expected text input",
+                ));
+            }
+            current(&service)?
+                .start_run_with_host(request, source(), Arc::new(Host::new(&client)))
+                .await
+                .map_err(failure)
+        }
+    });
+    let interrupt = api::INTERRUPT_RUN.handler(move |request, _| {
+        let service = interrupt.clone();
+        async move { current(&service)?.interrupt_run(request).map_err(failure) }
+    });
+    let mut subscribe = api::SUBSCRIBE_SESSION.handler(move |request, _| {
+        let service = subscribe.clone();
+        async move {
+            let subscription = current(&service)?
+                .subscribe_session(request)
+                .await
+                .map_err(failure)?;
+            Ok(stream::unfold(subscription, |mut subscription| async {
+                let event = subscription.recv().await?;
+                let event = event.map_err(|_| {
+                    GatewayError::new(ErrorCode::ResourceExhausted, "subscriber lagged")
+                });
+                Some((event, subscription))
+            }))
+        }
+    });
+    // A session can remain idle between turns.
+    subscribe.stream_policy.producer_idle_ms = 2_147_483_647;
+    subscribe.stream_policy.queue_bytes = 1024 * 1024;
+    let handlers = vec![create, start, interrupt, subscribe];
     let routes = handlers.iter().map(|r| r.route.name.clone()).collect();
     uds::Services {
         handlers,
-        required: vec![(xw_agent_llm::GET_MODEL_INFO.route(), None)],
-        peer: CallContext::restricted("go-server", routes, vec![]),
+        required: vec![
+            (xw_agent_llm::GET_MODEL_INFO.route(), None),
+            (xw_agent_llm::GENERATE.route(), None),
+        ],
+        peer: CallContext::restricted("go-server", routes, vec![])
+            .accept_reference(api::START_RUN.name),
     }
 }

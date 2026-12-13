@@ -17,10 +17,19 @@ import (
 // Handler receives the peer for nested calls. Only explicitly registered methods are exported.
 type Handler func(context.Context, *Peer, []byte, []byte) ([]byte, error)
 
+type referenceKey struct{}
+
+// ContextRef returns opaque host data, never a verified identity.
+func ContextRef(ctx context.Context) []byte {
+	ref, _ := ctx.Value(referenceKey{}).([]byte)
+	return ref
+}
+
 type Method struct {
-	Registration *pb.RouteRegistration
-	Handle       Handler
-	Open         StreamHandler
+	AcceptContextRef bool
+	Registration     *pb.RouteRegistration
+	Handle           Handler
+	Open             StreamHandler
 }
 
 type Requirement struct {
@@ -311,8 +320,11 @@ func (p *Peer) execute(parent context.Context, call *pb.Call) *pb.Result {
 		return outcome(nil, &Error{"UNKNOWN_ROUTE", "route not registered"})
 	}
 	entry := method.Registration
-	if err := checkCall(entry, call, unary); err != nil {
+	if err := checkCall(entry, call, unary, method.AcceptContextRef); err != nil {
 		return outcome(nil, err)
+	}
+	if len(call.ContextRef) != 0 {
+		parent = context.WithValue(parent, referenceKey{}, call.ContextRef)
 	}
 	if method.active.Add(1) > entry.MaxConcurrency {
 		method.active.Add(^uint64(0))
@@ -391,7 +403,7 @@ func (p *Peer) request(ctx context.Context, frame *pb.Frame, ms uint32) (*pb.Res
 // Invoke cancels the peer's handler when the caller stops waiting.
 func (p *Peer) Invoke(ctx context.Context, call *pb.Call) ([]byte, error) {
 	entry := p.remote[call.GetRoute().GetName()]
-	if err := checkCall(entry, call, unary); err != nil {
+	if err := checkCall(entry, call, unary, true); err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {

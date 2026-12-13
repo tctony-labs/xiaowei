@@ -2,13 +2,13 @@
 
 [主记录](../2026-11-30-super-agent.md) · [Personal Agent 总体方向](../../proposed/2026-11-02-personal-agent.md)
 
-**Go 监听，Rust Agent 主动连接。双方共用一条全双工 Unix socket 连接。** 两个二进制分别构建镜像，由同一份 Compose 管理。Go 对外提供账号和对话服务，Rust 执行无工具的多轮文本对话。
+**Go 监听，Rust Agent 主动连接。双方共用一条全双工 Unix socket 连接。** Go 管理会话归属和模型调用，Rust 执行无工具的多轮文本对话。两端已用测试模型联调，真实模型、对外对话服务和分镜像部署留待后续切片。
 
-遵循 [Gateway 的依赖方向](../../../../gateway/README.md#依赖方向)，Go Server 和 Rust Agent 各自装配 Gateway 的 UDS 适配器，无需引入小微桌面端组件。复用现有业务 PB、方法路由、流和取消语义，取代先前的 gRPC 双端口方案。下文为设计，后台尚未接入。
+遵循 [Gateway 的依赖方向](../../../../gateway/README.md#依赖方向)，Go Server 和 Rust Agent 各自装配 Gateway 的 UDS 适配器，无需引入小微桌面端组件。复用现有业务 PB、方法路由、流和取消语义。
 
 ## 谁建立连接
 
-Go 是常驻宿主，在共享目录中监听 `/run/xiaowei/gateway.sock`。只有 Go 创建和清理 socket 文件，Rust 连接失败或断线后退避重连。Agent 独立升级时，监听端和客户端账号连接可以保持。Go 重启后也由 Rust 恢复连接。
+Go 是常驻宿主，按[进程配置](../../../../server/agent/README.md)启用监听。生产计划使用共享目录下的 `/run/xiaowei/gateway.sock`。只有 Go 创建和清理 socket 文件，Rust 连接失败或断线后退避重连。Agent 独立升级时，监听端和客户端账号连接可以保持。Go 重启后也由 Rust 恢复连接。
 
 ```mermaid
 sequenceDiagram
@@ -31,17 +31,17 @@ sequenceDiagram
 
 ## 服务端 Rust 入口与生成目标
 
-Rust 的 PB 消息包和 Gateway 方法绑定分开生成。桌面与服务端共享消息，分别选择所需 service。通用协议包已生成，服务端入口和 UDS 适配器仍待实现。
+Rust 的 PB 消息包和 Gateway 方法绑定分开生成。桌面与服务端共享消息，分别选择所需 service。[Go 生成目标](../../../../contracts/generate.config.json)在 `proto-server-go` 中包含 Agent、Llm 的消息与描述符。
 
 | 消费者 | PB 类型来源 | Gateway 方法绑定 |
 | --- | --- | --- |
 | `crates/xw-agent` 核心 | `proto-agent-rs` | 通过 [AgentHost](../../../../crates/xw-agent/src/host.rs) 接收模型能力，核心不接 UDS |
 | `crates/xiaowei-agent` 桌面入口 | `proto-agent-rs`、`proto-llm-rs`、`proto-desktop-rs` | `crates/xiaowei-agent/src/gateway_binding.rs`，选择 Agent、Settings、ModelSettings |
 | `crates/xw-agent-llm` 公共适配 | `proto-llm-rs` | `crates/xw-agent-llm/src/gateway_binding.rs`，选择 Llm |
-| `server/agent` 服务端入口 | `proto-agent-rs`、`proto-llm-rs` | **独立输出** `server/agent/src/gateway_binding.rs`，只选 `xiaowei.agent.Agent`，模型调用复用公共适配 |
+| `server/agent` 服务端入口 | `proto-agent-rs` | **独立输出** `server/agent/src/gateway_binding.rs`，只选 `xiaowei.agent.Agent`，模型调用复用公共适配 |
 | Rust UDS 适配器 | `proto-gateway-rs` | 仅处理通用帧，不生成业务方法 |
 
-- 在[绑定配置](../../../../gateway/rust/business_binding_config.rs)中增加 `xiaowei-server-agent`，显式设置模块输出路径。[生成器](../../../../gateway/rust/examples/generate_business.rs)和[一致性测试](../../../../gateway/rust/tests/business_binding.rs)目前把目标固定在 `crates/<module>/src/gateway_binding.rs`，两者应共用同一个路径解析规则。现有模块保留原路径。
+- [绑定配置](../../../../gateway/rust/business_binding_config.rs)直接使用仓库相对路径 `server/agent`，沿用 NSH 接入时已有的模块路径解析规则。
 - 服务端二进制装配 `AgentService::new(host)`，实现 AgentHost 时通过类型化客户端调用 Go 的两个 Llm 方法，辅助模型返回 `Ok(None)`。不引用桌面入口、桌面配置或 napi。服务级绑定能生成更多方法，注册和授权仍限于下表六项。
 - `proto-server-rs` 承载 `xiaowei.server.*` 对外 API。服务端内部使用 Agent 和 Llm 不需要引入该包。Go 在 `server/internal/assistant/` 调 Agent，在 `server/internal/llm/` 实现模型服务。两个 Go 模块从原业务 proto 生成对应的消息和描述符。
 - `gateway/rust` 的 UDS 适配器只将入站请求分发给绑定的本地 owner。出站使用 [set_remote_invoker_cancellable 和 set_remote_stream](../../../../gateway/rust/src/invoke.rs)。账号归属和供应商凭据留在 Go 业务层。
@@ -98,9 +98,11 @@ sequenceDiagram
     end
 ```
 
-上图展示业务调用的成功路径，两个 Go 入口共用同一条 UDS 连接。Go 先验证账号、会话和可用模型，等待 Agent 时释放模型入口需要的锁。首版每个会话只允许一轮执行。
+上图展示后续接入 iOS 后的目标调用路径，两个 Go 入口共用同一条 UDS 连接。Go 先验证账号、会话和可用模型，等待 Agent 时释放模型入口需要的锁。首版每个会话只允许一轮执行。
 
 Go 在创建与发送时提供已验证的调用来源。Rust 使用远端来源，禁止复用[桌面注册逻辑](../../../../crates/xiaowei-agent/src/gateway.rs)中的桌面身份和权限。Go 在 `StartRun` 的 `Call.context_ref` 中传入不透明的执行上下文引用，Rust 在本轮 `Generate` 的 `Call.context_ref` 中回传该引用，由 Go 关联会话和授权。该引用随已接纳的执行保留至终态，不随 `StartRun` 返回而失效。创建阶段的 `GetModelInfo` 只返回向 Agent 开放的模型元数据。禁止传递登录凭据、模型密钥或客户端自报的信任标志。供应商的 `options.session_id` 不参与授权。
+
+[Go 发送入口](../../../../server/internal/assistant/chat.go)先建立独立订阅，再为本次提交生成 32 字节随机引用。引用仅在当前连接有效，绑定账号、会话、输入 ID 和模型。[Rust Host](../../../../server/agent/src/host.rs) 用单独的生成客户端携带引用。重复提交或冲突不会替换在途执行的 Host。Go 在拒绝提交、收到终态或失去订阅时撤销对应授权。用户侧订阅可独立取消。
 
 公共 Llm 调用和消息转换已从桌面入口提取到 [xw-agent-llm](../../../../crates/xw-agent-llm/README.md)，服务端不直接依赖 `xiaowei-agent`。早期 HTTP over UDS 试验和 Rust 直连模型的实现已移除。
 
@@ -110,13 +112,13 @@ Go 在创建与发送时提供已验证的调用来源。Rust 使用远端来源
 - **生成模型回复**。Go 按 Llm 契约发送内容块和增量，成功时依次发送 `usage`、`finished`。供应商失败只发一次 `failed`，不再发 `finished`。生成流缺少终态就结束时，保留部分文字并按失败或中断处理。iOS 只收到 Go 从 Agent 事件整理出的对话更新。
 - **停止与断线**。手机断线只解除观察，不停止已接纳的执行。用户点停止时才调用 `InterruptRun`。Rust 取消生成流，Go 将取消信号传给供应商请求。`found` 和 `cancellation_requested` 只确认中断请求，最终状态以会话事件或重新订阅的快照为准。
 - **错误与重连**。参数错误、无权访问、会话缺失、状态冲突、资源不足、服务离线分别映射到 `INVALID_ARGUMENT`、`UNAUTHORIZED`、`NOT_FOUND`、`CONFLICT`、`RESOURCE_EXHAUSTED`、`OWNER_UNAVAILABLE`。订阅掉线或消费落后时重新订阅，用首帧替换当前视图，不拼接旧增量。会话不存在时明确提示上下文不可用。
-- **避免重复生成**。创建、发送和生成均不自动重试。创建键只在同一个 Rust 实例的内存中有效。发送回执丢失后按原 `input_id` 查快照，查不到时保留结果未知状态。显式重试同一输入时沿用原 ID 和内容，禁止换 ID 自动重发。同一会话内相同 ID 搭配不同输入或配置视为冲突。
+- **避免重复生成**。创建、发送和生成均不自动重试。创建键和会话仅在当前 UDS 连接内有效。发送回执丢失后按原 `input_id` 查快照，查不到时保留结果未知状态。显式重试同一输入时沿用原 ID 和内容，禁止换 ID 自动重发。同一会话内相同 ID 搭配不同输入或配置视为冲突。
 
 ## 独立更新的边界
 
 当前[应用镜像](../../../../server/deploy/Dockerfile)只含 Go Server 和健康检查程序，[生产 Compose](../../../../server/deploy/compose.xiaowei.yaml)只有 `server` 和 `db`。拟增加 `agent` 服务、独立镜像摘要与健康检查。Go 其他业务的就绪状态不依赖 Agent 在线。独立更新要求保留方法全名、消息全名、字段编号和既有事件语义，新增字段要允许旧端缺省。上线前验证现有 Go 与新旧 Rust 的组合。
 
-独立重启可以保住 Go 连接，无法自动保住正在生成的回答。首步若用内存会话，Rust 重启也会丢失上下文。需要跨重启接着聊时，按[现有服务端约定](../2026-10-11-server-development.md)另审 PostgreSQL 恢复方案。是否要求首版支持恢复仍待确认。
+独立重启可以保住 Go 连接，无法自动保住正在生成的回答。当前会话属于单条 UDS 连接，Agent 重启或 UDS 断线都会丢失上下文。需要跨重启接着聊时，按[现有服务端约定](../2026-10-11-server-development.md)另审 PostgreSQL 恢复方案。是否要求首版支持恢复仍待确认。
 
 首个验收用例在同一条真实 UDS 连接上挂起会话的 next，同时反向发起模型请求，再发中断，确认读循环没有被阻塞，取消只影响目标流。还要覆盖半帧断线、非法长度、Agent 重连与旧响应隔离。
 

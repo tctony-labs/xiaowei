@@ -4,26 +4,35 @@ use xw_agent::{
 };
 use xw_gateway::{CallContext, Client};
 
-pub struct Host(Client);
+pub struct Host {
+    metadata: Client,
+    generation: Client,
+}
 
 impl Host {
     pub fn new(client: &Client) -> Self {
         // Model calls outlive the RPC that accepted the run. Retain only Llm access.
-        let permissions = CallContext::restricted(
+        let metadata = CallContext::restricted(
             "server-agent",
-            vec![
-                xw_agent_llm::GET_MODEL_INFO.name.into(),
-                xw_agent_llm::GENERATE.route().name,
-            ],
+            vec![xw_agent_llm::GET_MODEL_INFO.name.into()],
             vec![],
         );
-        Self(client.registry().client(permissions))
+        let generation = CallContext::restricted(
+            "server-agent",
+            vec![xw_agent_llm::GENERATE.route().name],
+            vec![],
+        )
+        .with_reference(client.context().reference().to_vec());
+        Self {
+            metadata: client.registry().client(metadata),
+            generation: client.registry().client(generation),
+        }
     }
 }
 
 impl AgentHost for Host {
     fn get_model_info(&self, model_ref: String) -> ModelInfoFuture {
-        let client = self.0.clone();
+        let client = self.metadata.clone();
         Box::pin(async move { xw_agent_llm::get_model_info(&client, model_ref).await })
     }
 
@@ -36,7 +45,7 @@ impl AgentHost for Host {
         request: GenerationRequest,
         cancellation: CancellationToken,
     ) -> GenerationFuture {
-        let client = self.0.clone();
+        let client = self.generation.clone();
         Box::pin(async move { xw_agent_llm::generate(&client, request, cancellation).await })
     }
 }

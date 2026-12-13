@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+futures-util = "0.3"
 xw-agent = { path = "../../crates/xw-agent" }
 xw-agent-llm = { path = "../../crates/xw-agent-llm" }
 xw-gateway = { path = "../../gateway/rust", features = ["uds"] }

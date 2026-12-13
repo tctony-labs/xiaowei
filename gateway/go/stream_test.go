@@ -148,3 +148,17 @@ func TestStreamTermination(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamRefOptIn(t *testing.T) {
+	client, _, call := streamPair(t, DefaultStreamPolicy(),
+		func(context.Context, *Peer, []byte) (Source, error) {
+			t.Error("unexpected handler call")
+			return nil, errors.New("unauthorized request")
+		})
+	call.ContextRef = []byte("untrusted")
+	_, err := client.Open(t.Context(), call)
+	requireCode(t, err, "UNAUTHORIZED")
+	call.ContextRef = make([]byte, maxOptions+1)
+	_, err = client.Open(t.Context(), call)
+	requireCode(t, err, "RESOURCE_EXHAUSTED")
+}

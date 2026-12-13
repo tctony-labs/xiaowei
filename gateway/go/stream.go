@@ -74,7 +74,7 @@ func (p *Peer) openProducer(id string, call *pb.Call) {
 		p.reply(id, outcome(nil, &Error{"UNKNOWN_ROUTE", "route not registered"}))
 		return
 	}
-	if err := checkCall(method.Registration, call, streaming); err != nil {
+	if err := checkCall(method.Registration, call, streaming, method.AcceptContextRef); err != nil {
 		p.reply(id, outcome(nil, err))
 		return
 	}
@@ -86,6 +86,9 @@ func (p *Peer) openProducer(id string, call *pb.Call) {
 		return
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
+	if len(call.ContextRef) != 0 {
+		ctx = context.WithValue(ctx, referenceKey{}, call.ContextRef)
+	}
 	stream := &producer{cancel: cancel, pulls: make(chan string, 1), busy: true}
 	p.streams[id] = stream
 	p.activeStreams++
@@ -231,7 +234,7 @@ func (p *Peer) cancelStream(id string) {
 // Open uses ctx for the entire stream, including time spent between pulls.
 func (p *Peer) Open(ctx context.Context, call *pb.Call) (*Stream, error) {
 	entry := p.remote[call.GetRoute().GetName()]
-	if err := checkCall(entry, call, streaming); err != nil {
+	if err := checkCall(entry, call, streaming, true); err != nil {
 		return nil, err
 	}
 	id := p.nextID()

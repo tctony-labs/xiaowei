@@ -113,7 +113,9 @@ func compatible(actual, expected *pb.Route) bool {
 		actual.Input == expected.Input && actual.Output == expected.Output
 }
 
-func checkCall(entry *pb.RouteRegistration, call *pb.Call, kind pb.MethodKind) error {
+func checkCall(entry *pb.RouteRegistration, call *pb.Call, kind pb.MethodKind,
+	allowReference bool,
+) error {
 	if entry == nil {
 		return &Error{"UNKNOWN_ROUTE", "route not registered"}
 	}
@@ -123,13 +125,14 @@ func checkCall(entry *pb.RouteRegistration, call *pb.Call, kind pb.MethodKind) e
 	if !compatible(entry.Route, call.Route) {
 		return invalid("route mismatch")
 	}
-	if len(call.ContextRef) != 0 {
+	if len(call.ContextRef) != 0 && !allowReference {
 		return &Error{"UNAUTHORIZED", "unknown context"}
 	}
 	if call.ServiceOptions != nil && entry.OptionsSchema == nil {
 		return &Error{"INVALID_ARGUMENT", "unexpected service options"}
 	}
-	if len(call.Payload) > maxPayload || len(call.ServiceOptions) > maxOptions {
+	if len(call.Payload) > maxPayload || len(call.ServiceOptions) > maxOptions ||
+		len(call.ContextRef) > maxOptions {
 		return &Error{"RESOURCE_EXHAUSTED", "request too large"}
 	}
 	return nil

@@ -47,7 +47,12 @@ func startAgent(t *testing.T, path string) {
 
 func online(t *testing.T, path string) *Server {
 	t.Helper()
-	server, err := Listen(path)
+	return onlineWithModel(t, path, llm.TestModel)
+}
+
+func onlineWithModel(t *testing.T, path string, model llm.GenerateFunc) *Server {
+	t.Helper()
+	server, err := listen(path, model)
 	if err != nil {
 		t.Fatal(err)
 	}

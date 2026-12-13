@@ -184,11 +184,13 @@ impl Endpoint {
         });
         let weak = Arc::downgrade(&endpoint);
         endpoint.registry.set_remote_invoker_cancellable(
-            move |route, payload, _, cancel, options| {
+            move |route, payload, context, cancel, options| {
                 let endpoint = weak.upgrade();
                 async move {
                     let endpoint = endpoint.ok_or_else(closed)?;
-                    endpoint.invoke_peer(route, payload, options, cancel).await
+                    endpoint
+                        .invoke_peer(route, payload, options, cancel, context)
+                        .await
                 }
             },
         );
@@ -265,16 +267,16 @@ impl Endpoint {
         }
         match frame.body {
             Some(Body::Invoke(call)) => {
-                if !call.context_ref.is_empty() {
-                    let error = GatewayError::new(ErrorCode::Unauthorized, "unknown context");
-                    return self.reply(id, wire::outcome(Err(error)));
-                }
                 if let Err(error) = check_size(&call.payload, call.service_options.as_deref()) {
                     return self.reply(id, wire::outcome(Err(error)));
                 }
                 let route = match wire::route(call.route, crate::MethodKind::Unary) {
                     Ok(route) => route,
                     Err(error) => return self.reply(id, wire::outcome(Err(error))),
+                };
+                let context = match self.peer.inbound(&route.name, call.context_ref) {
+                    Ok(context) => context,
+                    Err(err) => return self.reply(id, wire::outcome(Err(err))),
                 };
                 let cancel = CancelHandle::new();
                 {
@@ -294,7 +296,7 @@ impl Endpoint {
                             &endpoint.owner,
                             &route,
                             call.payload,
-                            endpoint.peer.clone(),
+                            context,
                             cancel,
                             call.service_options,
                         )
@@ -347,6 +349,7 @@ impl Endpoint {
         payload: Vec<u8>,
         service_options: Option<Vec<u8>>,
         cancel: CancelHandle,
+        context: CallContext,
     ) -> WireResult {
         let entry = self
             .imports
@@ -359,7 +362,7 @@ impl Endpoint {
             route: Some(wire::encode_route(route)),
             payload,
             service_options,
-            context_ref: vec![],
+            context_ref: context.reference().to_vec(),
         });
         let result = tokio::select! {
             result = self.request(&id, body, entry.timeout_ms) => result?,
