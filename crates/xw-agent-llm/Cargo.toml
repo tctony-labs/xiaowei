@@ -1,0 +1,18 @@
+[package]
+name = "xw-agent-llm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+xw-agent-runtime = { path = "../xw-agent-runtime" }
+xw-agent-types = { path = "../xw-agent-types" }
+xw-gateway = { path = "../../gateway/rust" }
+proto-llm-rs = { path = "../../contracts/out/proto-llm-rs" }
+futures-util = "0.3"
+tokio = { version = "1", features = ["macros", "rt"] }
+thiserror = "2"
+log = "0.4"
+serde_json = { version = "1", features = ["raw_value"] }
+
+[dev-dependencies]
+prost = { workspace = true }

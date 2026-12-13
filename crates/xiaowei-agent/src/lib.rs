@@ -3,7 +3,7 @@ pub mod gateway;
 #[allow(dead_code)]
 mod gateway_binding;
 mod generation;
-pub mod message_codec;
+pub use xw_agent_llm::message_codec;
 pub mod tools;
 
 use std::{

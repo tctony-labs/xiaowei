@@ -4929,10 +4929,10 @@ dependencies = [
  "proto-agent-rs",
  "proto-desktop-rs",
  "proto-llm-rs",
- "serde_json",
  "thiserror 2.0.20",
  "tokio",
  "xw-agent",
+ "xw-agent-llm",
  "xw-agent-tools-web",
  "xw-agent-types",
  "xw-gateway",
@@ -5056,6 +5056,22 @@ dependencies = [
  "xw-agent-rollout",
  "xw-agent-runtime",
  "xw-agent-types",
+]
+
+[[package]]
+name = "xw-agent-llm"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "log",
+ "prost",
+ "proto-llm-rs",
+ "serde_json",
+ "thiserror 2.0.20",
+ "tokio",
+ "xw-agent-runtime",
+ "xw-agent-types",
+ "xw-gateway",
 ]
 
 [[package]]

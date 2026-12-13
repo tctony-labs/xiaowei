@@ -36,8 +36,9 @@ Rust 的 PB 消息包和 Gateway 方法绑定分开生成。桌面与服务端�
 | 消费者 | PB 类型来源 | Gateway 方法绑定 |
 | --- | --- | --- |
 | `crates/xw-agent` 核心 | `proto-agent-rs` | 通过 [AgentHost](../../../../crates/xw-agent/src/host.rs) 接收模型能力，核心不接 UDS |
-| `crates/xiaowei-agent` 桌面入口 | `proto-agent-rs`、`proto-llm-rs`、`proto-desktop-rs` | `crates/xiaowei-agent/src/gateway_binding.rs`，选择 Agent、Llm、Settings、ModelSettings |
-| `server/agent` 服务端入口 | `proto-agent-rs`、`proto-llm-rs` | **独立输出** `server/agent/src/gateway_binding.rs`，只选 `xiaowei.agent.Agent` 和 `xiaowei.llm.Llm` |
+| `crates/xiaowei-agent` 桌面入口 | `proto-agent-rs`、`proto-llm-rs`、`proto-desktop-rs` | `crates/xiaowei-agent/src/gateway_binding.rs`，选择 Agent、Settings、ModelSettings |
+| `crates/xw-agent-llm` 公共适配 | `proto-llm-rs` | `crates/xw-agent-llm/src/gateway_binding.rs`，选择 Llm |
+| `server/agent` 服务端入口 | `proto-agent-rs`、`proto-llm-rs` | **独立输出** `server/agent/src/gateway_binding.rs`，只选 `xiaowei.agent.Agent`，模型调用复用公共适配 |
 | Rust UDS 适配器 | `proto-gateway-rs` | 仅处理通用帧，不生成业务方法 |
 
 - 在[绑定配置](../../../../gateway/rust/business_binding_config.rs)中增加 `xiaowei-server-agent`，显式设置模块输出路径。[生成器](../../../../gateway/rust/examples/generate_business.rs)和[一致性测试](../../../../gateway/rust/tests/business_binding.rs)目前把目标固定在 `crates/<module>/src/gateway_binding.rs`，两者应共用同一个路径解析规则。现有模块保留原路径。
@@ -101,7 +102,7 @@ sequenceDiagram
 
 Go 在创建与发送时提供已验证的调用来源。Rust 使用远端来源，禁止复用[桌面注册逻辑](../../../../crates/xiaowei-agent/src/gateway.rs)中的桌面身份和权限。Go 在 `StartRun` 的 `Call.context_ref` 中传入不透明的执行上下文引用，Rust 在本轮 `Generate` 的 `Call.context_ref` 中回传该引用，由 Go 关联会话和授权。该引用随已接纳的执行保留至终态，不随 `StartRun` 返回而失效。创建阶段的 `GetModelInfo` 只返回向 Agent 开放的模型元数据。禁止传递登录凭据、模型密钥或客户端自报的信任标志。供应商的 `options.session_id` 不参与授权。
 
-从[桌面入口](../../../../crates/xiaowei-agent/src/generation.rs)中提取两端确实共用的[消息转换](../../../../crates/xiaowei-agent/src/message_codec.rs)，服务端不直接依赖 `xiaowei-agent`。早期 HTTP over UDS 试验和 Rust 直连模型的实现已移除。
+公共 Llm 调用和消息转换已从桌面入口提取到 [xw-agent-llm](../../../../crates/xw-agent-llm/README.md)，服务端不直接依赖 `xiaowei-agent`。早期 HTTP over UDS 试验和 Rust 直连模型的实现已移除。
 
 ## 流、停止与失败
 

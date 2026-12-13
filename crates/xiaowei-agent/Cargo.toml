@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+xw-agent-llm = { path = "../xw-agent-llm" }
 xw-agent = { path = "../xw-agent" }
 xw-agent-types = { path = "../xw-agent-types" }
 xw-agent-tools-web = { path = "../xw-agent-tools-web" }
@@ -16,4 +17,3 @@ prost = { workspace = true }
 tokio = { version = "1", features = ["sync", "macros", "rt", "time"] }
 thiserror = "2"
 log = "0.4"
-serde_json = { version = "1", features = ["raw_value"] }

@@ -20,11 +20,16 @@ pub const MODULES: &[BindingModule] = &[
         ],
     },
     BindingModule {
+        name: "crates/xw-agent-llm",
+        services: &[
+            "xiaowei.llm.Llm",
+        ],
+    },
+    BindingModule {
         name: "crates/xiaowei-agent",
         services: &[
             "xiaowei.agent.Agent",
             "xiaowei.desktop.Settings",
-            "xiaowei.llm.Llm",
             "xiaowei.llm.ModelSettings",
         ],
     },

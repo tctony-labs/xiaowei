@@ -1,6 +1,6 @@
 use prost::Message;
 use proto_llm_rs::xiaowei::llm as pb;
-use xiaowei_agent::message_codec::*;
+use xw_agent_llm::message_codec::*;
 use xw_agent_types::{AgentMessage, ContentBlock, UsageCost};
 
 fn block(content: pb::content_block::Content) -> pb::ContentBlock {
