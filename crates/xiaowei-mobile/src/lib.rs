@@ -274,6 +274,39 @@ impl MobileClient {
         Ok(call)
     }
 
+    fn connected_request(&self) -> Result<xw_api::RequestContext> {
+        let state = self.state.lock().unwrap();
+        Self::available(&state)?;
+        let context = state
+            .context
+            .as_ref()
+            .filter(|context| context.connect)
+            .ok_or_else(xw_api::Error::unauthenticated)?;
+        let mut request = xw_api::RequestContext::new(context.target()?);
+        request.options.transport = Transport::Websocket;
+        request.cancellation = self.stop.child_token();
+        Ok(request)
+    }
+
+    /// Dispatch only on the active account's socket. Never replay a send over HTTP.
+    pub async fn invoke_connected(&self, method: &str, payload: &[u8]) -> Result<Vec<u8>> {
+        let request = self.connected_request()?;
+        Ok(self.api.invoke(method, payload, &request).await?)
+    }
+
+    /// A stream belongs to one authenticated peer. A new connection requires a new snapshot.
+    pub async fn stream(
+        &self,
+        method: &str,
+        payload: &[u8],
+    ) -> Result<impl futures_util::Stream<Item = Result<Vec<u8>>> + Send + use<>> {
+        use futures_util::TryStreamExt;
+
+        let request = self.connected_request()?;
+        let stream = self.api.stream(method, payload, &request).await?;
+        Ok(stream.map_err(MobileError::from))
+    }
+
     pub fn subscribe_connection(&self) -> Result<Arc<ConnectionSubscription>> {
         let state = self.state.lock().unwrap();
         if state.closed {

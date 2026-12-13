@@ -97,9 +97,17 @@ pub struct Route {
 
 impl Route {
     pub fn unary(method: &Method) -> Self {
+        Self::method(method, "unary")
+    }
+
+    pub(crate) fn streaming(method: &Method) -> Self {
+        Self::method(method, "serverStreaming")
+    }
+
+    fn method(method: &Method, kind: &str) -> Self {
         Self {
             name: method.id.clone(),
-            kind: "unary".into(),
+            kind: kind.into(),
             control_version: 3,
             contract_version: 1,
             input: method.descriptor.input().full_name().into(),

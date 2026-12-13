@@ -40,6 +40,67 @@ impl Drop for WebsocketRequestLog {
 }
 
 impl Client {
+    fn access_token<'a>(
+        &self,
+        method: &Method,
+        context: &'a RequestContext,
+    ) -> Result<Option<&'a str>> {
+        if method.requires_login {
+            let session = context
+                .target
+                .session
+                .as_ref()
+                .ok_or_else(Error::unauthenticated)?;
+            if session.session_id.is_empty()
+                || session.access_token.is_empty()
+                || session.server != context.target.server
+                || session.access_expires_at_ms <= context.now_ms
+            {
+                log::warn!(
+                    "Xwapi request rejected method={} reason=unusable_session",
+                    method.id
+                );
+                return Err(Error::unauthenticated());
+            }
+            Ok(Some(session.access_token.as_str()))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Streams only use the authenticated socket. Dropping the stream cancels observation.
+    pub async fn stream(
+        &self,
+        name: &str,
+        payload: &[u8],
+        context: &RequestContext,
+    ) -> Result<impl futures_util::Stream<Item = Result<Vec<u8>>> + Send + use<>> {
+        if self.closed.is_cancelled() || context.cancellation.is_cancelled() {
+            return Err(Error::cancelled());
+        }
+        let method = Method::resolve_stream(name)?;
+        if context.options.transport == Transport::Http || !method.requires_login {
+            return Err(Error::invalid("此接口需要认证 WebSocket"));
+        }
+        self.access_token(&method, context)?;
+        let route = crate::wire::Route::streaming(&method);
+        let peer = self
+            .connection
+            .peer(&route, &context.target)
+            .ok_or_else(|| Error::unavailable("服务器连接未就绪或不支持此接口"))?;
+        let stream = peer
+            .stream(route, payload, context.cancellation.clone())
+            .await
+            .map_err(websocket_error)?;
+        Ok(futures_util::stream::try_unfold(
+            stream,
+            |mut stream| async move {
+                let bytes = stream.next().await.map_err(websocket_error)?;
+                Ok(bytes.map(|bytes| (bytes, stream)))
+            },
+        ))
+    }
+
     pub async fn invoke(
         &self,
         name: &str,
@@ -61,27 +122,7 @@ impl Client {
         if transport == Transport::Websocket && !method.requires_login {
             return Err(Error::invalid("此接口不支持 WebSocket"));
         }
-        let token = if method.requires_login {
-            let session = context
-                .target
-                .session
-                .as_ref()
-                .ok_or_else(Error::unauthenticated)?;
-            if session.session_id.is_empty()
-                || session.access_token.is_empty()
-                || session.server != context.target.server
-                || session.access_expires_at_ms <= context.now_ms
-            {
-                log::warn!(
-                    "Xwapi request rejected method={} reason=unusable_session",
-                    method.id
-                );
-                return Err(Error::unauthenticated());
-            }
-            Some(session.access_token.as_str())
-        } else {
-            None
-        };
+        let token = self.access_token(&method, context)?;
         let server = normalize_server(&context.target.server)?;
         self.validate_request(name, payload)?;
         let route = crate::wire::Route::unary(&method);
