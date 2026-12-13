@@ -1,4 +1,5 @@
 server:
+  # agent_socket: "/run/xiaowei/gateway.sock"
   listen_addr: "127.0.0.1:10001"
   trusted_proxy_cidrs: [] # Direct requests ignore proxy headers unless explicitly configured.
   rate_limit:

@@ -13,6 +13,7 @@
 | [xiaowei-rust](xiaowei-rust/README.md) | Storage／Clipboard／Search／Platform／xwapi／Account 聚合 napi 入口 |
 | [xiaowei-mobile](xiaowei-mobile/README.md) | iOS／Android 共用的 Rust 功能入口、网络与账号操作、运行资源和移动绑定 |
 | [xw-platform](xw-platform/README.md) | 通用原生系统能力实现 |
+| [xiaowei-server-agent](../server/agent/README.md) | 服务端 Rust Agent 可执行程序，使用 Gateway UDS 连接 Go |
 | [xiaowei-agent](xiaowei-agent/README.md) | Agent Gateway／LLM 集成与 napi 入口 |
 | [xw-agent](xw-agent/README.md) | 传输无关的 Agent App Server、SQLite 会话目录、投影与业务恢复 |
 | [xw-agent-llm](xw-agent-llm/README.md) | Agent 的 Llm Gateway 客户端、模型信息校验、消息转换和生成流取消 |

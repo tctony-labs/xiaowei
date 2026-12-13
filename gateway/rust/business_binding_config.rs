@@ -6,6 +6,12 @@ pub struct BindingModule {
 #[rustfmt::skip]
 pub const MODULES: &[BindingModule] = &[
     BindingModule {
+        name: "server/agent",
+        services: &[
+            "xiaowei.agent.Agent",
+        ],
+    },
+    BindingModule {
         name: "mobile/rust",
         services: &[
             "xiaowei.mobile.Account",

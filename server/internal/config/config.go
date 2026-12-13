@@ -64,6 +64,7 @@ type Auth struct {
 }
 
 type Server struct {
+	AgentSocket       string          `yaml:"agent_socket"`
 	RateLimit         ServerRateLimit `yaml:"rate_limit"`
 	ListenAddr        string          `yaml:"listen_addr"`
 	TrustedProxyCIDRs []netip.Prefix  `yaml:"trusted_proxy_cidrs"`
@@ -142,6 +143,7 @@ func Load(path string) (Config, error) {
 		name   string
 		target *string
 	}{
+		{"XIAOWEI_AGENT_SOCKET", &cfg.Server.AgentSocket},
 		{"XIAOWEI_LISTEN_ADDR", &cfg.Server.ListenAddr},
 		{"XIAOWEI_DATABASE_HOST", &cfg.Database.Host},
 		{"XIAOWEI_DATABASE_NAME", &cfg.Database.Name},
@@ -225,8 +227,9 @@ func validateNode(node *yaml.Node, path string) error {
 				return err
 			}
 		}
-	case "server.listen_addr", "database.host", "database.name", "database.user",
-		"database.password", "database.ssl_mode", "auth.access_token_ttl", "auth.refresh_token_ttl",
+	case "server.agent_socket", "server.listen_addr", "database.host", "database.name",
+		"database.user", "database.password", "database.ssl_mode",
+		"auth.access_token_ttl", "auth.refresh_token_ttl",
 		"server.rate_limit.ip.window", "auth.rate_limit.login_ip.window",
 		"auth.rate_limit.login_email_ip.window", "auth.rate_limit.refresh_ip.window":
 		if node.Kind != yaml.ScalarNode || node.Tag != "!!str" {
@@ -278,6 +281,9 @@ func (c Config) validate() error {
 		}
 	}
 
+	if c.Server.AgentSocket != "" && !filepath.IsAbs(c.Server.AgentSocket) {
+		return errors.New("server.agent_socket must be an absolute path")
+	}
 	_, portText, err := net.SplitHostPort(c.Server.ListenAddr)
 	if err != nil {
 		return errors.New("server.listen_addr must be a host:port address")

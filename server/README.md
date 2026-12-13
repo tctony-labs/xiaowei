@@ -10,6 +10,9 @@
 | `cmd/healthcheck/` | 容器内 readiness 探针，检查 HTTP 状态与业务 code |
 | `internal/config/` | 配置读取与校验 |
 | `internal/db/` | PostgreSQL 连接、迁移及用户、身份与会话存储 |
+| [`agent/`](agent/README.md) | Rust Agent 独立进程，主动连接 Go |
+| `internal/assistant/` | 监听私有 Unix socket，管理 Agent 连接和会话归属 |
+| `internal/llm/` | 仅向 Agent 提供模型能力 |
 | `internal/auth/` | 密码校验、随机登录凭据与设备会话规则 |
 | `internal/httpapi/` | 共享 API 注册、HTTP／认证 WS 接入、限流与健康检查 |
 | `internal/httpapi/ws/` | WebSocket 接口协议、请求执行、服务端通知及响应流 |
@@ -107,6 +110,8 @@ curl -f -X POST -H 'Content-Type: application/json' -d '{}' \
 ## 测试与构建
 
 测试与实现并排放置。
+
+从仓库根目录运行 `just test-server-agent`，用独立的 Rust 二进制和 Go 测试进程验证内部调用。
 
 在 `server/` 中执行：
 

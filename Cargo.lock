@@ -5030,6 +5030,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "xiaowei-server-agent"
+version = "0.1.0"
+dependencies = [
+ "proto-agent-rs",
+ "tokio",
+ "xw-agent",
+ "xw-agent-llm",
+ "xw-gateway",
+]
+
+[[package]]
 name = "xml5ever"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

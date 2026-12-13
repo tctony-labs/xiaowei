@@ -1,0 +1,11 @@
+[package]
+name = "xiaowei-server-agent"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+xw-agent = { path = "../../crates/xw-agent" }
+xw-agent-llm = { path = "../../crates/xw-agent-llm" }
+xw-gateway = { path = "../../gateway/rust", features = ["uds"] }
+proto-agent-rs = { path = "../../contracts/out/proto-agent-rs" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

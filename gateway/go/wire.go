@@ -9,6 +9,7 @@ import (
 
 	pb "github.com/tctony-labs/xiaowei/contracts/out/proto-gateway-go/gen/gateway"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
@@ -156,4 +157,12 @@ func ack() *pb.Result {
 
 func done() *pb.Result {
 	return &pb.Result{Outcome: &pb.Result_Done{Done: &emptypb.Empty{}}}
+}
+
+// RouteFor derives the Gateway identity from a generated protobuf method descriptor.
+func RouteFor(method protoreflect.MethodDescriptor) *pb.Route {
+	return &pb.Route{
+		Name: string(method.FullName()), Input: string(method.Input().FullName()),
+		Output: string(method.Output().FullName()), ControlVersion: 3, ContractVersion: 1,
+	}
 }

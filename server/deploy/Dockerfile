@@ -4,6 +4,8 @@ ARG TARGETARCH
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
 COPY contracts/out/proto-server-go /src/contracts/out/proto-server-go
+COPY contracts/out/proto-gateway-go /src/contracts/out/proto-gateway-go
+COPY gateway/go /src/gateway/go
 RUN go mod download
 COPY server/cmd ./cmd
 COPY server/internal ./internal

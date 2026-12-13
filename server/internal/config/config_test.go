@@ -27,6 +27,7 @@ func configFile(t *testing.T, value string) string {
 func cleanOverrides(t *testing.T) {
 	t.Helper()
 	names := []string{
+		"XIAOWEI_AGENT_SOCKET",
 		"XIAOWEI_LISTEN_ADDR", "XIAOWEI_DATABASE_HOST", "XIAOWEI_DATABASE_PORT",
 		"XIAOWEI_DATABASE_NAME", "XIAOWEI_DATABASE_USER", "XIAOWEI_DATABASE_PASSWORD",
 		"XIAOWEI_DATABASE_SSL_MODE",

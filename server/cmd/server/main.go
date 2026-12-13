@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tctony-labs/xiaowei/server/internal/assistant"
 	"github.com/tctony-labs/xiaowei/server/internal/auth"
 	"github.com/tctony-labs/xiaowei/server/internal/config"
 	"github.com/tctony-labs/xiaowei/server/internal/db"
@@ -100,6 +101,14 @@ func serve(ctx context.Context, configPath string) error {
 		}
 	}
 	cfg.BootstrapAdmin = config.BootstrapAdmin{}
+
+	if cfg.Server.AgentSocket != "" {
+		agent, err := assistant.Listen(cfg.Server.AgentSocket)
+		if err != nil {
+			return fmt.Errorf("listen for Agent: %w", err)
+		}
+		defer agent.Close()
+	}
 
 	listener, err := net.Listen("tcp", cfg.Server.ListenAddr)
 	if err != nil {

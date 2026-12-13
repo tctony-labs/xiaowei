@@ -160,6 +160,7 @@ check:
     cargo fmt --all --check
     cargo check -p xw-gateway --no-default-features --locked
     cargo check -p xiaowei-inspect --locked
+    cargo check -p xiaowei-server-agent --locked
     pnpm check
     cd server && test -z "$(gofmt -l .)"
     cd server && go vet ./...
@@ -195,3 +196,9 @@ ios target="": prepare
 [positional-arguments]
 android target="": prepare
     @node scripts/mobile/dev.mjs android "$1"
+
+# Run Go integration tests with a freshly built Rust Agent on private Unix sockets.
+test-server-agent:
+    cargo build --locked --target-dir target -p xiaowei-server-agent
+    XIAOWEI_TEST_AGENT_BIN="$PWD/target/debug/xiaowei-server-agent" \
+        go -C server test -race -count=1 ./internal/assistant

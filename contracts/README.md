@@ -17,11 +17,11 @@
 | [`proto-mobile-rs`](out/proto-mobile-rs/) | 移动端本地服务契约，供 NSH Rust 模块实现账号方法、调用 TS 连接观察器 |
 | [`proto-mobile-ts`](out/proto-mobile-ts/) | 同一份[移动契约](proto/xiaowei/mobile/account.proto)的 TS 消息和 service descriptor，供 NSH 界面使用 |
 | `proto-desktop-rs` | 桌面协议，供 Storage、Clipboard、Search 与桌面原生适配使用 |
-| `proto-agent-rs` | Agent 契约，供 xw-agent 与 xiaowei-agent 使用 |
-| `proto-llm-rs` | LLM 契约，供 Agent 的 LLM 接入使用 |
+| `proto-agent-rs` | Agent 契约，供 xw-agent、桌面和服务端 Agent 使用 |
+| `proto-llm-rs` | LLM 契约，供 xw-agent-llm 与桌面模型配置使用 |
 | `proto-testing-rs` | 独立测试契约，不注册到产品 |
 | `proto-desktop-ts` | 桌面所需的桌面、服务器、Agent、LLM 与测试契约 |
-| `proto-server-go` | 服务器及测试契约，供 Go 服务端与协议测试使用 |
+| `proto-server-go` | 服务器、Agent、LLM 及测试契约，供 Go 服务端与协议测试使用 |
 | [`proto-gateway-go`](out/proto-gateway-go/) | Go 从 `github.com/tctony-labs/xiaowei/contracts/out/proto-gateway-go/gen/gateway` 导入 `Frame` |
 | [`proto-gateway-rs`](out/proto-gateway-rs/) | Rust 从 `proto_gateway_rs::xiaowei::gateway::v1` 导入 `Frame`，根模块导出 `FILE_DESCRIPTOR_SET` |
 | [`proto-gateway-ts`](out/proto-gateway-ts/) | TS 从 `proto-gateway-ts` 导入 `Frame` 类型和 `FrameSchema` |
