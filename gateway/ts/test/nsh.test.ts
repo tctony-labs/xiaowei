@@ -6,7 +6,14 @@ import { EnvelopeSchema, Fixture, PeerFixture } from "proto-desktop-ts";
 import { type Frame, FrameSchema, MethodKind } from "proto-gateway-ts";
 import { methodRoute } from "../src/binding/index.js";
 import { type ErrorCode, GatewayFailure } from "../src/core/protocol.js";
-import { bindClient, bindHandlers, connectNsh, type NshEndpoint } from "../src/nsh/index.js";
+import { DEFAULT_STREAM_POLICY } from "../src/core/stream.js";
+import {
+  bindClient,
+  bindHandlers,
+  bindStreamClient,
+  connectNsh,
+  type NshEndpoint,
+} from "../src/nsh/index.js";
 
 function hasCode(code: ErrorCode) {
   return (error: unknown) => error instanceof GatewayFailure && error.detail.code === code;
@@ -36,6 +43,13 @@ class Native implements NshEndpoint {
             kind: MethodKind.UNARY,
             timeoutMs: 5000,
             maxConcurrency: 2n,
+          },
+          {
+            route: methodRoute(Fixture.method.watch),
+            kind: MethodKind.SERVER_STREAMING,
+            timeoutMs: 5000,
+            maxConcurrency: 2n,
+            streamPolicy: DEFAULT_STREAM_POLICY,
           },
         ],
       },
@@ -70,6 +84,36 @@ class Native implements NshEndpoint {
     this.waiter?.(null);
   }
 }
+
+test("an NSH stream pulls from Rust and cancels only that observer", async () => {
+  const native = new Native();
+  const gateway = await connectNsh((hello) => native.open(hello));
+  try {
+    const opening = bindStreamClient(Fixture, gateway.client).watch(create(EnvelopeSchema));
+    await setImmediate();
+    const [open] = native.sent;
+    assert.equal(open.body.case, "streamOpen");
+    native.write(open.id, {
+      case: "result",
+      value: { outcome: { case: "opened", value: DEFAULT_STREAM_POLICY } },
+    });
+    const stream = await opening;
+    const next = stream.next();
+    await setImmediate();
+    const pull = native.sent[1];
+    assert.deepEqual(pull.body, { case: "streamNext", value: open.id });
+    native.write(pull.id, {
+      case: "result",
+      value: { outcome: { case: "data", value: new Uint8Array() } },
+    });
+    assert.equal((await next).done, false);
+    await stream.cancel();
+    assert.deepEqual(native.sent.at(-1)?.body, { case: "streamCancel", value: open.id });
+    assert.equal(native.closed, 0);
+  } finally {
+    await gateway.close();
+  }
+});
 
 test("reverse handlers can await nested calls while another JS invocation is pending", async () => {
   const native = new Native();

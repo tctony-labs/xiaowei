@@ -42,7 +42,7 @@ pub(crate) struct Local {
 }
 
 impl Local {
-    pub fn new(handlers: Vec<InvokeRegistration>, streams: bool) -> Result<Self, GatewayError> {
+    pub fn new(handlers: Vec<InvokeRegistration>) -> Result<Self, GatewayError> {
         for handler in &handlers {
             if handler.route.kind == crate::MethodKind::ServerStreaming
                 && handler.stream_handler.is_none()
@@ -52,7 +52,7 @@ impl Local {
         }
         let registry = XwInvokeRegistry::new();
         let owner = registry.register_owner("rust", handlers, vec![])?;
-        let manifest = wire::manifest(registry.manifest(&owner)?, streams)?;
+        let manifest = wire::manifest(registry.manifest(&owner)?)?;
         Ok(Self {
             registry,
             owner,
@@ -64,21 +64,16 @@ impl Local {
 #[derive(Clone, Copy)]
 pub(crate) struct Role {
     prefix: &'static str,
-    streams: bool,
 }
 
 impl Role {
     #[cfg(feature = "nsh")]
-    const NSH: Self = Self {
-        prefix: "r:",
-        streams: false,
-    };
+    const NSH: Self = Self { prefix: "r:" };
 
     #[cfg(all(unix, feature = "uds"))]
     pub fn uds(listener: bool) -> Self {
         Self {
             prefix: if listener { "l:" } else { "d:" },
-            streams: true,
         }
     }
 }
@@ -116,7 +111,7 @@ impl Endpoint {
         let Some(Body::Hello(hello)) = frame.body else {
             return Err(invalid("expected Gateway hello"));
         };
-        let local = Local::new(handlers, false)?;
+        let local = Local::new(handlers)?;
         let ready = local.manifest.clone();
         let endpoint = Self::attach(
             local,
@@ -136,7 +131,7 @@ impl Endpoint {
         role: Role,
         peer: CallContext,
     ) -> Result<Arc<Self>, GatewayError> {
-        let imports = wire::imports(remote, role.streams)?;
+        let imports = wire::imports(remote)?;
         for entry in &local.manifest.routes {
             if entry
                 .route
@@ -194,9 +189,7 @@ impl Endpoint {
                 }
             },
         );
-        if role.streams {
-            endpoint.install_streams()?;
-        }
+        endpoint.install_streams()?;
         Ok(endpoint)
     }
 
@@ -321,12 +314,12 @@ impl Endpoint {
                     let _ = sender.send(result);
                 }
             }
-            Some(Body::StreamOpen(call)) if self.role.streams => return self.open_local(id, call),
-            Some(Body::StreamNext(target)) if self.role.streams => {
+            Some(Body::StreamOpen(call)) => return self.open_local(id, call),
+            Some(Body::StreamNext(target)) => {
                 self.pulls.lock().unwrap().insert(id.clone());
                 return self.pull(id, target);
             }
-            Some(Body::StreamCancel(target)) if self.role.streams => {
+            Some(Body::StreamCancel(target)) => {
                 self.cancel_stream(&target);
                 self.reply(id, Outcome::Ack(()))?;
             }

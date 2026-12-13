@@ -101,7 +101,7 @@ async fn attach(
     services: Services,
     listener: bool,
 ) -> Result<Connection, GatewayError> {
-    let local = Local::new(services.handlers, true)?;
+    let local = Local::new(services.handlers)?;
     let manifest = local.manifest.clone();
     let mut generation = String::new();
     if listener {

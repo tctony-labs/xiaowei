@@ -1,7 +1,13 @@
 import type { Registration } from "../core/registry.js";
 import { type FrameEndpoint, openSession } from "../framed/index.js";
 
-export { bindClient, bindHandlers, type ServiceClient } from "../binding/index.js";
+export {
+  bindClient,
+  bindHandlers,
+  bindStreamClient,
+  bindStreamHandlers,
+  type ServiceClient,
+} from "../binding/index.js";
 
 export type NshEndpoint = FrameEndpoint;
 

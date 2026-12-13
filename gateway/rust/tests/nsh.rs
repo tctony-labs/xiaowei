@@ -162,3 +162,42 @@ async fn cancelling_and_closing_release_calls_in_both_directions() {
     assert_eq!(pending.await.unwrap_err().code, ErrorCode::OwnerUnavailable);
     assert!(endpoint.receive().await.is_none());
 }
+
+#[tokio::test]
+async fn stream_registration_pull_and_cancel_share_the_nsh_endpoint() {
+    let watch = local::WATCH.handler(|value, _| async move {
+        let item = proto_testing_rs::testing::Changed { value: Some(value) };
+        Ok(futures_util::stream::repeat(Ok(item)))
+    });
+    let endpoint = Endpoint::open(&hello(), vec![watch]).unwrap();
+    let Some(Body::Ready(manifest)) = next(&endpoint).await.body else {
+        panic!("missing ready");
+    };
+    let policy = manifest.routes[0].stream_policy.clone().unwrap();
+    let open = Body::StreamOpen(pb::Call {
+        route: Some(route(local::WATCH.route())),
+        payload: Envelope::default().encode_to_vec(),
+        ..Default::default()
+    });
+    let data = proto_testing_rs::testing::Changed {
+        value: Some(Envelope::default()),
+    };
+    for (id, body, expected) in [
+        ("t:1", open, Outcome::Opened(policy)),
+        (
+            "t:2",
+            Body::StreamNext("t:1".into()),
+            Outcome::Data(data.encode_to_vec()),
+        ),
+        ("t:3", Body::StreamCancel("t:1".into()), Outcome::Ack(())),
+    ] {
+        endpoint.send(&frame(id, body)).unwrap();
+        let response = next(&endpoint).await;
+        assert_eq!(response.id, id);
+        let Some(Body::Result(result)) = response.body else {
+            panic!("missing result");
+        };
+        assert_eq!(result.outcome, Some(expected));
+    }
+    endpoint.close();
+}

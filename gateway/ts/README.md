@@ -46,7 +46,7 @@ Node.js 使用 [`xiaowei-gateway/uds`](src/uds/index.ts)。监听方在 `listen(
 
 [`xiaowei-gateway/nsh`](src/nsh/index.ts) 供 NSH 直接打包 TS 源码，不依赖 Node 或 Electron。`connectNsh(open, handlers)` 向同一 App 内的 Rust 端点发送 hello，读取 ready 后返回 `client` 和 `close`。用 `bindHandlers` 提供 Rust 可调用的 TS 方法，用 `bindClient` 调用 Rust。接收循环持续读取下一帧，允许 handler 在答复前发起嵌套调用。
 
-当前支持双向一元调用与取消。每个界面实例持有独立端点，销毁时调用 `close()`。用法见[移动端装配](../../mobile/src/gateway.ts)。
+响应流用 `bindStreamHandlers` 提供，用 `bindStreamClient` 调用。取消观察时传入的 `AbortSignal` 会终止对应的流。每个界面实例持有独立端点，销毁时调用 `close()`。用法见[移动端装配](../../mobile/src/gateway.ts)。
 
 ## TS ↔ Rust napi 通信适配层
 

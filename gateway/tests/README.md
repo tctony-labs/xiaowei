@@ -28,7 +28,7 @@ Storage、搜索／剪贴板业务、LLM 和桌面装配测试归 [desktop/tests
 
 适配器仍使用各自的消息格式。协议兼容用例只转换共享语义，不要求旧端点直接解码 v1 Frame。原有连接管理、权限上下文、请求关联和回调机制由各自的测试覆盖。
 
-[NSH TS 测试](../ts/test/nsh.test.ts)和 [Rust 测试](../rust/tests/nsh.rs)直接收发 Gateway v1 帧，覆盖清单冲突、嵌套反向调用、取消、过期帧和关闭。真实 NSH 运行时的双向账号调用由[移动端回归](../../mobile/tests/verify-account.mjs)覆盖。
+[NSH TS 测试](../ts/test/nsh.test.ts)和 [Rust 测试](../rust/tests/nsh.rs)直接收发 Gateway v1 帧，覆盖清单冲突、嵌套反向调用、开流、按需读取、取消、过期帧和关闭。真实 NSH 运行时的双向账号调用由[移动端回归](../../mobile/tests/verify-account.mjs)覆盖。
 
 ## Unix socket
 

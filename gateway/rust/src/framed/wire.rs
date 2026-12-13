@@ -75,15 +75,12 @@ fn encode_policy(policy: StreamPolicy) -> pb::StreamPolicy {
     }
 }
 
-pub(crate) fn manifest(local: Manifest, streams: bool) -> Result<pb::Manifest, GatewayError> {
+pub(crate) fn manifest(local: Manifest) -> Result<pb::Manifest, GatewayError> {
     if !local.events.is_empty() {
         return Err(invalid("unsupported event registration"));
     }
     let mut routes = Vec::new();
     for entry in local.routes {
-        if !streams && entry.route.kind != MethodKind::Unary {
-            return Err(invalid("expected unary manifest"));
-        }
         let kind = kind(entry.route.kind) as i32;
         let stream_policy = entry.stream_policy.map(encode_policy);
         if let Some(value) = &stream_policy {
@@ -116,10 +113,7 @@ pub(crate) struct Import {
     pub policy: Option<pb::StreamPolicy>,
 }
 
-pub(crate) fn imports(
-    hello: pb::Manifest,
-    streams: bool,
-) -> Result<HashMap<String, Import>, GatewayError> {
+pub(crate) fn imports(hello: pb::Manifest) -> Result<HashMap<String, Import>, GatewayError> {
     let mut routes = HashMap::new();
     if !hello.events.is_empty() {
         return Err(invalid("unsupported event registration"));
@@ -127,9 +121,7 @@ pub(crate) fn imports(
     for entry in hello.routes {
         let kind = match (entry.kind(), &entry.stream_policy) {
             (pb::MethodKind::Unary, None) => MethodKind::Unary,
-            (pb::MethodKind::ServerStreaming, Some(value))
-                if streams && entry.options_schema.is_none() =>
-            {
+            (pb::MethodKind::ServerStreaming, Some(value)) if entry.options_schema.is_none() => {
                 policy(value)?;
                 MethodKind::ServerStreaming
             }

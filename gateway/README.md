@@ -22,7 +22,7 @@ Gateway 是通用的模块通信机制，提供 TS host／client、Rust registry
 
 Go、Rust 和 Node.js 均可监听或连接。每条连接独立交换服务清单，握手完成后双方都能发起一元调用或打开响应流。等待下一条数据时，同一连接仍可处理反向调用。宿主选择对端可调用的方法并管理 socket 路径和重连。
 
-每帧由 4 字节大端长度和一个 [Gateway v1 Frame](../contracts/proto/gateway/protocol.proto) 构成。Rust 和 TS 在帧层与 NSH 共享分发逻辑。NSH 的 FFI 已保留消息边界，使用原始 Frame。NSH 继续支持双向一元调用与取消。
+每帧由 4 字节大端长度和一个 [Gateway v1 Frame](../contracts/proto/gateway/protocol.proto) 构成。Rust 和 TS 在帧层与 NSH 共享分发逻辑。NSH 的 FFI 已保留消息边界，使用原始 Frame。NSH 与 UDS 都支持双向一元调用、响应流和取消。
 
 UDS 响应流按需读取。每次读取返回一条 PB 消息、结束标记或错误，零字节的 PB 消息仍是一条数据。同一条流只允许一次在途读取。调用方可取消一元调用、正在打开的流或正在读取的流，执行端收到取消通知。断线后该连接上的请求和流都结束，新连接重新交换清单，不重放请求。UDS 尚未接入事件订阅。
 

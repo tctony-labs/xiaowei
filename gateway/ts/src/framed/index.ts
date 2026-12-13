@@ -36,14 +36,14 @@ export interface FrameEndpoint {
 
 type Reply = (result: Outcome | GatewayError) => void;
 
-function registrations(manifest: Manifest, streams: boolean): Registration[] {
+function registrations(manifest: Manifest): Registration[] {
   if (manifest.events.length) invalid("unsupported event registration");
   return manifest.routes.map((entry) => {
     const stream = entry.kind === MethodKind.SERVER_STREAMING;
     if (
       !entry.route ||
       (stream
-        ? !streams || !entry.streamPolicy || entry.optionsSchema !== undefined
+        ? !entry.streamPolicy || entry.optionsSchema !== undefined
         : entry.kind !== MethodKind.UNARY || entry.streamPolicy)
     ) {
       invalid("invalid Gateway registration");
@@ -96,11 +96,10 @@ export async function openSession(
     return toBinary(FrameSchema, create(FrameSchema, { version: 1, generation, id, body }));
   }
 
-  const streams = role !== "nsh";
   const producers = localStreams(host, local, context, send);
   const routes = local.manifest.routes.map((route) => {
     const stream = route.kind === "serverStreaming";
-    if (stream && (!streams || route.optionsSchema !== undefined)) invalid("invalid stream export");
+    if (stream && route.optionsSchema !== undefined) invalid("invalid stream export");
     return {
       route,
       kind: stream ? MethodKind.SERVER_STREAMING : MethodKind.UNARY,
@@ -132,7 +131,7 @@ export async function openSession(
       }
       const expected = role === "dial" ? "hello" : "ready";
       if (frame.body.case !== expected) invalid("unexpected handshake frame");
-      const imported = registrations(frame.body.value, streams);
+      const imported = registrations(frame.body.value);
       for (const required of services.required ?? []) {
         const entry = imported.find(({ route }) => route.name === required.route.name);
         if (
@@ -247,15 +246,15 @@ export async function openSession(
       return;
     }
     if (inbound.has(id) || producers.has(id)) invalid("duplicate request");
-    if (streams && body.case === "streamOpen") {
+    if (body.case === "streamOpen") {
       void producers.open(id, body.value).catch(disconnect);
       return;
     }
-    if (streams && body.case === "streamNext") {
+    if (body.case === "streamNext") {
       void producers.next(id, body.value).catch(disconnect);
       return;
     }
-    if (streams && body.case === "streamCancel") {
+    if (body.case === "streamCancel") {
       producers.cancel(body.value);
       send(id, { case: "result", value: { outcome: { case: "ack", value: {} } } });
       return;
