@@ -16,6 +16,7 @@ import { GatewayFailure } from "../src/core/protocol.js";
 import { GatewayHost } from "../src/core/registry.js";
 import { attachWorker } from "../src/main/worker.js";
 import { Connection } from "../src/worker/protocol.js";
+import { checkProtocol } from "./fixtures/protocol.js";
 import { workerFixture } from "./fixtures/worker-client.js";
 
 const code = (code: string) => (e: unknown) =>
@@ -579,6 +580,18 @@ test("Worker transfers independently encoded service options", async () => {
     });
     assert.equal((await api.echo(request("options", 1n), { id: 55n })).id, 55n);
     assert.equal((await api.echo(request("options", 1n))).id, 1n);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("Gateway v1 messages preserve MessagePort calls and large limits", async () => {
+  const fixture = await workerFixture({ concurrency: 2 ** 32 });
+  try {
+    const { manifest } = fixture.handle;
+    assert.ok(manifest.routes.some((route) => route.maxConcurrency === 2 ** 32));
+    assert.deepEqual(manifest.events, []);
+    await checkProtocol(fixture.host.client({ caller: "test", trusted: true }), manifest);
   } finally {
     await fixture.close();
   }

@@ -6,7 +6,7 @@
 
 ## What
 
-iOS 界面已经确认，先把登录与对话交互接入[正式客户端](../../../mobile/README.md)。后台已确认由 Go Server 和 Rust Agent 分别发布镜像，用 Compose 一起运行。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接，本轮只定设计，后台尚未接入。
+iOS 界面已经确认，先把登录与对话交互接入[正式客户端](../../../mobile/README.md)。后台已确认由 Go Server 和 Rust Agent 分别发布镜像，用 Compose 一起运行。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接，通用协议已落地，后台尚未接入。
 
 ## How
 
@@ -42,16 +42,18 @@ flowchart LR
 - [x] 分支已对齐到 `origin/feat_nsh` 的 `211c172`。用户确认登录后直达对话、回复不带标志、末尾显示动态圆点。
 - [x] iOS 已接入正式账号逻辑，左上菜单打开账号抽屉，保留查看连接、重试和退出入口。对话服务未接入时保留草稿并明确提示未发送。Android 对话界面后补。
 - [x] Go 和 Rust 分镜像，目标是兼容升级时可独立重启 Agent。
-- [x] 整理 [Gateway UDS 协议草案](2026-11-30-super-agent/gateway-uds.md)和[服务端绑定目标](2026-11-30-super-agent/server-architecture.md#服务端-rust-入口与生成目标)。同一条连接承载 Go 调 Agent、Rust 调 Llm，首版共六个方法。
+- [x] 整理 [Gateway 通用协议与 UDS 适配设计](2026-11-30-super-agent/gateway-uds.md)和[服务端绑定目标](2026-11-30-super-agent/server-architecture.md#服务端-rust-入口与生成目标)。同一条连接承载 Go 调 Agent、Rust 调 Llm，首版共六个方法。
+- [x] S1a 已完成[通用协议](../../../contracts/proto/gateway/protocol.proto)、三语言生成、互读和[现有适配器兼容验证](../../../gateway/tests/README.md#gateway-v1-协议兼容)。
+- [ ] S1b 在 Gateway 接入 UDS 分帧、清单交换和双向一元调用。
 - [ ] 评审 Rust 入口、共用消息转换的包位置和会话恢复要求。早期后台试验已清理。
 
 ### Server 实施切片（建议）
 
-首版只做登录后每个账号一条对话，支持多轮文本、流式显示和停止。保留六个里程碑，拆成九个可分别验收的切片。下表均待评审和实施，临时协议样例与早期后台试验不计入交付。
+首版只做登录后每个账号一条对话，支持多轮文本、流式显示和停止。保留六个里程碑，拆成九个可分别验收的切片。后续切片按依赖推进。
 
 ```mermaid
 flowchart LR
-    A["S1a 帧契约"] --> B["S1b 双向调用"] --> C["S2 流和取消"]
+    A["S1a 通用协议"] --> B["S1b 双向调用"] --> C["S2 流和取消"]
     B --> D["S3a 服务端绑定"]
     C --> E["S3b 无工具对话"]
     D --> E
@@ -63,8 +65,8 @@ flowchart LR
 
 | 切片 | 交付边界 | 独立验收 |
 | --- | --- | --- |
-| S1a · 帧契约 | 将 [UDS 帧草案](2026-11-30-super-agent/gateway-uds.md)迁入正式契约，配置 Go、Rust、TS 三个生成目标。仅包含帧和编解码 | 从同一份源重生成无差异，三端互读已有 14 个样例，覆盖拆包、粘包、截断和非法长度 |
-| S1b · 双向调用 | 新增 Go 端最小调用和分发能力，接入 Rust registry 与 TS 的 Node 入口。双方可监听、连接、握手和一元调用 | 独立测试进程互换角色，同一连接可反向调用。验证空响应、错误、版本不兼容和未注册方法 |
+| S1a · 通用协议 | [Gateway 协议](2026-11-30-super-agent/gateway-uds.md)覆盖 Manifest、一元与流式调用、取消和事件。配置 Go、Rust、TS 三个生成目标 | 重生成无差异。三端按六个方向互读 25 个纯 PB 样例，覆盖可选字段、空值和错误。验证 Node-API、MessagePort、Electron IPC 现有能力的协议映射 |
+| S1b · UDS 双向调用 | 在 Gateway 实现分帧、监听、连接、握手与清单交换，接入 Go 本地分发、Rust registry 与 TS Node 入口 | 覆盖拆包、粘包、截断、非法长度。独立进程互换角色，同一连接可反向调用。验证空响应、错误、版本或所需方法不兼容、未注册方法 |
 | S2 · 流和取消 | 支持开流、按需读取、终态、限额、取消和断线清理 | 同一连接挂起 next 时反向调用仍能完成。取消只影响目标，新连接丢弃旧结果，不重放写请求 |
 | S3a · 服务端绑定 | 增加 [Rust 独立绑定目标](2026-11-30-super-agent/server-architecture.md#服务端-rust-入口与生成目标)和 Go 的 Agent、Llm 消息及描述符。建立独立 Rust 入口 | 两端单独构建，Rust 无桌面配置和 napi 依赖。用 CreateSession 反向调用测试版 GetModelInfo，验证实际路由和模型引用 |
 | S3b · 无工具对话 | 接入 xw-agent 内存会话和 Go 测试模型，补齐六个内部方法。Rust 负责执行，Go 校验每轮模型调用的归属 | 两进程走真实 UDS，第二轮「再短一点」确实收到上一轮明信片。重复输入不重复生成，两个会话并发时授权不混用，取消观察不误停，主动停止后可继续发送 |
@@ -73,7 +75,7 @@ flowchart LR
 | S5b · iOS 联调 | 从 xw-api 经 xiaowei-mobile、NSH 接入已认证的响应流和取消，复用登录连接与已有 UI | iOS 展示增量、停止并继续追问。切后台后已接纳的回答继续执行，回前台用快照替换旧视图，不丢失或重复拼接 |
 | S6 · 分镜像独立更新 | Compose 运行 Go 和 Rust 两个镜像，共享专用 socket 目录。Go 监听，Rust 主动连接和重连 | 回答中只替换 Agent，Go 和账号连接保持，未完成回答明确中断。新 Agent 可接收下一次输入，旧请求不自动重放 |
 
-**实施顺序**。先验收 S1a，暂不改业务 proto、Agent 或部署。S1b 后 S2 和 S3a 可并行。Go 与 Rust 互通后即可推进后台，TS 在同一套测试中完成三种语言的九种监听与连接组合。S3b 通过后 S4 与 S5 可并行，S5 沿用测试模型。最后用真实模型做 S6 验收。
+**实施顺序**。下一步实施 S1b，暂不改业务 proto、Agent 或部署。S1b 后 S2 和 S3a 可并行。Go 与 Rust 互通后即可推进后台，TS 在同一套测试中完成三种语言的九种监听与连接组合。S3b 通过后 S4 与 S5 可并行，S5 沿用测试模型。最后用真实模型做 S6 验收。
 
 **需要提前核对的边界**
 
@@ -83,6 +85,10 @@ flowchart LR
 - S6 暂按内存会话估算。独立更新不保证恢复历史，若首版要求 Agent 重启后继续原对话，另拆持久化与恢复。工具、任务调度和设备协作不在首版范围内。
 
 ## Outcome
+
+2026-12-13 S1a 已完成。[契约生成配置](../../../contracts/generate.config.json)从同一份通用协议输出 Go、Rust、TS 三个独立包。连续两次 `just gen` 产物一致，`pnpm contracts:test` 通过 25 组样例的六向互读、截断拒绝和未知字段兼容检查，`just check` 通过。UDS 分帧和握手留在 S1b，事件仅定义协议，已有适配器未迁移。
+
+`pnpm gateway:test` 已验证真实 Rust napi、Worker 和模拟 Electron IPC 的调用、流、取消和错误，支持事件的两端还验证了订阅和投递。独立 Electron 进程的 11 项检查通过，覆盖真实 IPC 调用的 PB 表示。Worker 清单的并发上限可超过 uint32，已用 4294967296 复现编码失败，将该字段按原编号扩为 uint64 并纳入三语言样例。生产代码没有接入新包。
 
 2026-12-13 已移除独立原型工程。后续按[移动端 UI 原型开发约定](../../../mobile/README.md#ui-原型开发)使用同一工程的临时 TSX 入口。验证了预览和正式入口共用包名，正式构建未包含模拟回复。登录与对话页标志对齐、空密码校验时按钮位置、侧栏邮箱与连接状态间距已纳入正式测试，iPhone 17 Pro 模拟器上 3 项测试通过。
 

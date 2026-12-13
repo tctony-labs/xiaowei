@@ -2772,6 +2772,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "proto-gateway-rs"
+version = "0.1.0"
+dependencies = [
+ "prost",
+]
+
+[[package]]
 name = "proto-llm-rs"
 version = "0.1.0"
 dependencies = [

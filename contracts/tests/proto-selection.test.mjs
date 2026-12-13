@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { FileDescriptorSetSchema } from "@bufbuild/protobuf/wkt";
@@ -48,6 +49,32 @@ test("target names determine the language and fixed generation directory", () =>
   }
   for (const invalid of ["network-rs", "proto-network-java", "proto-../api-rs", "proto-api-rs/"]) {
     assert.throws(() => targetLayout(invalid), /Invalid proto target/);
+  }
+});
+
+test("Gateway protocol has three dedicated outputs and no business contracts", () => {
+  const path = new URL("../generate.config.json", import.meta.url);
+  const { sources } = JSON.parse(readFileSync(path, "utf8"));
+  const protocol = "gateway/protocol.proto";
+  const expected = ["proto-gateway-go", "proto-gateway-rs", "proto-gateway-ts"];
+  assert.deepEqual(sources[protocol]?.toSorted(), expected);
+
+  for (const [source, targets] of Object.entries(sources)) {
+    if (source === protocol) continue;
+    assert.ok(
+      targets.every((target) => !expected.includes(target)),
+      source,
+    );
+  }
+
+  for (const [name, language, directory] of [
+    ["proto-gateway-go", "go", "gen"],
+    ["proto-gateway-rs", "rust", "src/gen"],
+    ["proto-gateway-ts", "ts", "src/gen"],
+  ]) {
+    const layout = targetLayout(name);
+    assert.equal(layout.language, language);
+    assert.equal(layout.generated, `contracts/out/${name}/${directory}`);
   }
 });
 

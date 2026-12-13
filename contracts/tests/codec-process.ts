@@ -14,7 +14,8 @@ export function runCodec(
   options: CodecOptions,
 ): Uint8Array<ArrayBuffer> {
   const { caseName, args = [], expectFailure = false, timeoutMs = 10_000 } = options;
-  const context = `${caseName}: ${basename(bin)} (${args[0] ?? "envelope"}, ${input.byteLength} input bytes)`;
+  const mode = args[0] ?? "default";
+  const context = `${caseName}: ${basename(bin)} (${mode}, ${input.byteLength} input bytes)`;
   console.log(`[codec] Starting ${context}`);
   const started = performance.now();
   const result = spawnSync(bin, args, {
@@ -41,8 +42,7 @@ export function runCodec(
     );
   }
 
-  console.log(
-    `[codec] Finished ${context}: exit ${result.status}, ${Math.round(performance.now() - started)}ms`,
-  );
+  const elapsed = Math.round(performance.now() - started);
+  console.log(`[codec] Finished ${context}: exit ${result.status}, ${elapsed}ms`);
   return new Uint8Array(result.stdout);
 }

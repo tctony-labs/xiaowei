@@ -16,6 +16,18 @@ TS ↔ Rust napi 通信测试覆盖本地优先、双向调用、重入、PB 大
 
 Storage、搜索／剪贴板业务、LLM 和桌面装配测试归 [desktop/tests](../../desktop/tests/README.md)，由 desktop 的统一 `test` 入口运行。
 
+## Gateway v1 协议兼容
+
+`pnpm gateway:test` 通过[共享兼容用例](../ts/test/fixtures/protocol.ts)检查现有 Client 和 Manifest 的信息能否由 [Gateway v1](../../contracts/proto/gateway/protocol.proto) 表达。`proto-gateway-ts` 只作为测试依赖。测试用 PB 往返后的路由和请求驱动原有适配器，再核对响应、流策略、结束、取消和不兼容错误。选项分别测试未传、空 PB 和非空 PB。
+
+| 入口 | 验证边界 |
+| --- | --- |
+| [Node-API](../ts/test/rust-napi/bridge.test.ts) | 加载真实 Rust addon，检查登记清单、调用、流及带过滤条件的事件订阅、投递和退订 |
+| [MessagePort](../ts/test/worker.test.ts) | 使用真实 Worker，覆盖超过 32 位的并发上限。当前端点不导出事件 |
+| [Electron IPC](../ts/test/electron.test.ts) | 使用现有 main、preload、renderer 适配器及模拟 IPC，检查宿主注册的清单、调用、流和事件。独立 Electron 集成验收另取真实跨 contextBridge 请求，核对 ID、会话、方法和 payload |
+
+适配器仍使用各自的消息格式。协议兼容用例只转换共享语义，不要求旧端点直接解码 v1 Frame。原有连接管理、权限上下文、请求关联和回调机制由各自的测试覆盖。
+
 ## Worker 验证
 
 `ts/test/worker.test.ts` 使用真实 Node Worker，验证 typed handler 的线程归属、交错流、执行配额、超时后仍占许可、pending open／next／return 的取消、权限回传和子流寿命、CPU 阻塞下 main 继续响应、错误／退出／替换、损坏帧与 token 拒绝、传输表及 payload 上限。控制门闩走独立测试 MessagePort，不把测试信号混入 Gateway 协议。门闩释放与业务请求经过不同端口，iterator 的 returned 通知也早于框架配额清理；释放后的可用性断言仅对对应的配额占满错误进行最多 5 秒的等待重试，其他错误立即失败，配额未释放也会失败。释放前仍直接断言配额占满，不能用重试掩盖提前释放。

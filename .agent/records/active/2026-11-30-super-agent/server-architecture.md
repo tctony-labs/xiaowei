@@ -16,22 +16,22 @@ sequenceDiagram
     participant R as Rust Agent
     G->>G: 监听 gateway.sock
     R->>G: connect
-    G-->>R: hello，分配连接代次
-    R-->>G: ready，回传相同代次
+    G-->>R: hello，连接代次与 Llm 清单
+    R-->>G: ready，相同代次与 Agent 清单
     G->>R: 调用 Agent 服务
     R->>G: 按需调用 Llm 服务
     Note over G,R: 两个方向都通过同一条连接发起调用
 ```
 
-由 Go 分配本次连接的 `generation`。握手双方检查帧版本，Rust 完成本地注册后回送 `ready`。首版只接一个 Agent 进程，已有活跃连接时拒绝第二个连接。握手前或断线期间，助手调用返回 `OWNER_UNAVAILABLE`，不阻塞 Go 其他服务。只向两个容器挂载专用目录，约定进程组和文件权限，不暴露 TCP 端口。
+由 Go 分配本次连接的 `generation`。双方检查帧版本和[首版所需方法](#首版开放的六个-rpc)。Rust 核对 Go 的两个 Llm 方法，完成本地注册后回送 `ready`。Go 核对 Rust 的四个 Agent 方法后启用连接。首版只接一个 Agent 进程，已有活跃连接时拒绝第二个连接。握手前或断线期间，助手调用返回 `OWNER_UNAVAILABLE`，不阻塞 Go 其他服务。只向两个容器挂载专用目录，约定进程组和文件权限，不暴露 TCP 端口。
 
 ## UDS 帧与调用协议
 
-通用部分见 [Gateway UDS v1](gateway-uds.md) 和[跨语言帧定义](uds.proto)。双方按同一份契约读取 4 字节大端帧长和一条 PB Frame。Go 监听和 Rust 连入是本部署的选择。Gateway 适配器不依赖业务、账号或特定宿主。
+通用部分见 [Gateway 通信协议与 UDS 适配](gateway-uds.md)和[跨语言帧定义](../../../../contracts/proto/gateway/protocol.proto)。双方按同一份契约读取 4 字节大端帧长和一条 PB Frame。Go 监听和 Rust 连入是本部署的选择。Gateway 适配器不依赖业务、账号或特定宿主。
 
 ## 服务端 Rust 入口与生成目标
 
-Rust 的 PB 消息包和 Gateway 方法绑定分开生成。桌面与服务端共享消息，分别选择所需 service。下表中的服务端入口和 UDS 输出包为设计目标。
+Rust 的 PB 消息包和 Gateway 方法绑定分开生成。桌面与服务端共享消息，分别选择所需 service。通用协议包已生成，服务端入口和 UDS 适配器仍待实现。
 
 | 消费者 | PB 类型来源 | Gateway 方法绑定 |
 | --- | --- | --- |

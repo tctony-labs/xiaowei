@@ -60,6 +60,7 @@
   },
   "devDependencies": {
     "proto-desktop-ts": "workspace:*",
+    "proto-gateway-ts": "workspace:*",
     "@types/node": "26.5.1",
     "tsx": "4.23.13",
     "electron": "44.3.0"

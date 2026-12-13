@@ -27,6 +27,9 @@ function fixture(context) {
     "server/internal/db/migrations/first.sql": "SELECT 1;\n",
     "contracts/out/proto-server-go/go.mod": "module example/contracts\n\ngo 1.26.0\n",
     "contracts/out/proto-server-go/go.sum": "// contract dependencies\n",
+    "contracts/out/proto-gateway-go/go.mod": "module example/gateway\n\ngo 1.26.0\n",
+    "contracts/out/proto-gateway-go/go.sum": "// gateway dependencies\n",
+    "contracts/out/proto-gateway-go/gen/gateway/protocol.pb.go": "package gateway\n",
     "contracts/out/proto-server-go/codec.go": "package contracts\n",
     "desktop/example.tsx": "// renderer\n",
     ".github/workflows/test.yml": "name: test\n",
@@ -91,7 +94,7 @@ test("cache paths and prefixes reflect the actual Go environment and runner", (c
   assert.deepEqual(run("key", { GITHUB_REF: "refs/tags/v0.1.7" }), outputs);
 });
 
-test("both modules' dependency changes rotate module and build snapshots", (context) => {
+test("Go dependency changes rotate module and build snapshots", (context) => {
   const { workspace, run } = fixture(context);
   const first = run("key");
   for (const path of [
@@ -99,6 +102,8 @@ test("both modules' dependency changes rotate module and build snapshots", (cont
     "server/go.sum",
     "contracts/out/proto-server-go/go.mod",
     "contracts/out/proto-server-go/go.sum",
+    "contracts/out/proto-gateway-go/go.mod",
+    "contracts/out/proto-gateway-go/go.sum",
   ]) {
     const absolute = join(workspace, path);
     const original = readFileSync(absolute, "utf8");
@@ -117,6 +122,7 @@ test("Go sources, SQL migrations and CI logic rotate only the build snapshot", (
   const inputs = [
     "server/main.go",
     "contracts/out/proto-server-go/codec.go",
+    "contracts/out/proto-gateway-go/gen/gateway/protocol.pb.go",
     "server/internal/db/migrations/first.sql",
     ".github/workflows/test.yml",
     ".github/workflows/macos-release.yml",

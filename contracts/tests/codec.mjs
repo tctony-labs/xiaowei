@@ -48,6 +48,18 @@ try {
     join(temp, "codec-go"),
     join(swiftBin, "ContractCodec"),
   ]);
+
+  const gatewayGo = join(root, "contracts/out/proto-gateway-go");
+  const gatewayTs = join(root, "contracts/out/proto-gateway-ts");
+  const gatewayBin = join(temp, "gateway-go");
+  run("go", ["test", "-mod=readonly", "-count=1", "./..."], gatewayGo);
+  run("go", ["build", "-mod=readonly", "-o", gatewayBin, "./cmd/codec"], gatewayGo);
+  run("cargo", ["build", "--locked", "-p", "proto-gateway-rs", "--example", "gateway_codec"]);
+  run(join(gatewayTs, "node_modules/.bin/tsx"), [
+    join(gatewayTs, "test/codec.ts"),
+    join(metadata.target_directory, "debug/examples/gateway_codec"),
+    gatewayBin,
+  ]);
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

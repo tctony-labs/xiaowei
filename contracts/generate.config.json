@@ -1,5 +1,6 @@
 {
   "sources": {
+    "gateway/protocol.proto": ["proto-gateway-go", "proto-gateway-rs", "proto-gateway-ts"],
     "xiaowei/server/**": [
       "proto-server-rs",
       "proto-server-go",

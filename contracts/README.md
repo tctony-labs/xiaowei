@@ -6,6 +6,7 @@
 
 - [`proto/xiaowei/`](proto/xiaowei/README.md)：业务契约与设计规则；具体字段、方法语义写在 proto 注释中。
 - [`proto/xiaowei/server/`](proto/xiaowei/server/README.md)：服务端契约与客户端错误处理约定。
+- [`proto/gateway/protocol.proto`](proto/gateway/protocol.proto)：Gateway 通用通信协议，定义服务清单、请求、响应、流控制和事件消息。传输层负责连接和消息边界。
 - [`proto/testing/`](proto/testing/)：生成、编解码和传输验证使用的独立测试契约，不向产品注册。
 - [`out/`](out/)：固定位置的契约产物包，名称以 `proto-` 开头；业务实现通过包入口消费，不复制生成文件。
 - [`tools/`](tools/)：生成时使用的 Rust codegen，不是契约运行依赖。
@@ -19,9 +20,12 @@
 | `proto-testing-rs` | 独立测试契约，不注册到产品 |
 | `proto-desktop-ts` | 桌面所需的桌面、服务器、Agent、LLM 与测试契约 |
 | `proto-server-go` | 服务器及测试契约，供 Go 服务端与协议测试使用 |
+| [`proto-gateway-go`](out/proto-gateway-go/) | Go 从 `github.com/tctony-labs/xiaowei/contracts/out/proto-gateway-go/gen/gateway` 导入 `Frame` |
+| [`proto-gateway-rs`](out/proto-gateway-rs/) | Rust 从 `proto_gateway_rs::xiaowei::gateway::v1` 导入 `Frame`，根模块导出 `FILE_DESCRIPTOR_SET` |
+| [`proto-gateway-ts`](out/proto-gateway-ts/) | TS 从 `proto-gateway-ts` 导入 `Frame` 类型和 `FrameSchema` |
 | [`proto-server-swift`](out/proto-server-swift/README.md) | 服务器消息和方法全名，供 iOS 原生宿主使用 |
 
-Rust 包的消息和 `FILE_DESCRIPTOR_SET` 位于 `src/gen/`，公共模块入口为 `src/lib.rs`；消费已入库产物不需要 protoc。TS 包直接导出源码和 service descriptor，workspace 消费者声明 `"proto-desktop-ts": "workspace:*"`。Go module 为 `github.com/tctony-labs/xiaowei/contracts/out/proto-server-go`，本地消费者使用 require 与 replace，不要求根 go.work。
+Rust 包的消息和 `FILE_DESCRIPTOR_SET` 位于 `src/gen/`，公共模块入口为 `src/lib.rs`；消费已入库产物不需要 protoc。TS 包直接导出源码，workspace 消费者按包名声明 `workspace:*` 依赖。Go module 路径为 `github.com/tctony-labs/xiaowei/contracts/out/<输出包名>`，本地消费者使用 require 与 replace，不要求根 go.work。
 
 同一种语言的同一项目 proto 类型只生成一次；输出包之间没有直接依赖。业务模块可以组合多个独立输出包。项目 proto 的 import 必须在各自产物包内闭合，不通过重复生成或产物包互相依赖来补齐。`xw-api` 是普通 Rust 实现库，直接消费服务器契约，不另定义 xwapi 或会话 RPC 契约。
 
@@ -47,6 +51,8 @@ pnpm contracts:test
 ```
 
 `just gen` 自动先执行 `just prepare`，安装锁定的工作区依赖并初始化 Git hooks，然后生成语言契约和 descriptor，最后生成 Gateway Rust 绑定。`contracts:check` 校验工具版本后，若输入及产物的内容指纹命中上次成功检查的缓存，则跳过生成与比较；否则在临时目录重建并比较文件集合与内容，不改写源码或产物。`contracts:test` 验证生成规则、TS／Rust／Go 的 Envelope codec，以及加入 Swift 的服务器登录／健康消息 codec，不启动桌面或读取用户数据。
+
+Gateway 的 [25 组样例](tests/protocol-vectors.json)同时保存 TextProto 和纯 PB 十六进制字节，不含 UDS 长度前缀。`pnpm contracts:test` 先用 Go 核对两种表示的字段语义，再由 Go、Rust 和 TS 的公开入口逐对互读，覆盖空值、可选字段、错误和清单。额外检查截断消息和未知字段。
 
 codec 测试记录每次原生调用的 case、语言顺序、模式、输入字节数、退出码和耗时，不输出输入内容。单次原生调用最多等待 10 秒，超时强制结束并使测试失败；无效 wire 只接受正常退出后的非零码，超时、信号终止和启动失败均不能算作正确拒绝。测试入口中的构建及测试阶段设 10 分钟上限，Cargo target 查询设 30 秒上限；入口还验证子进程超时终止与异常判定。
 

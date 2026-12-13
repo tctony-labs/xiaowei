@@ -230,6 +230,19 @@ importers:
         specifier: 4.23.13
         version: 4.23.13
 
+  contracts/out/proto-gateway-ts:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 'catalog:'
+        version: 2.15.0
+    devDependencies:
+      '@types/node':
+        specifier: 26.5.1
+        version: 26.5.1
+      tsx:
+        specifier: 4.23.13
+        version: 4.23.13
+
   crates/xiaowei-agent/napi:
     devDependencies:
       '@bufbuild/protobuf':
@@ -398,6 +411,9 @@ importers:
       proto-desktop-ts:
         specifier: workspace:*
         version: link:../../contracts/out/proto-desktop-ts
+      proto-gateway-ts:
+        specifier: workspace:*
+        version: link:../../contracts/out/proto-gateway-ts
       vite:
         specifier: 7.3.6
         version: 7.3.6(@types/node@26.5.1)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.13)
@@ -423,6 +439,9 @@ importers:
       proto-desktop-ts:
         specifier: workspace:*
         version: link:../../contracts/out/proto-desktop-ts
+      proto-gateway-ts:
+        specifier: workspace:*
+        version: link:../../contracts/out/proto-gateway-ts
       tsx:
         specifier: 4.23.13
         version: 4.23.13

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import { create } from "@bufbuild/protobuf";
+import { create, fromBinary } from "@bufbuild/protobuf";
 import type { IpcMain, IpcMainInvokeEvent, IpcRenderer, WebContents } from "electron";
 import { ChangedSchema, EnvelopeSchema, Fixture } from "proto-desktop-ts";
 import {
@@ -15,6 +15,7 @@ import { GatewayHost } from "../src/core/registry.js";
 import { attachElectron } from "../src/main/electron.js";
 import { createPreloadBridge } from "../src/preload/index.js";
 import { createRendererClient } from "../src/renderer/index.js";
+import { checkEventProtocol, checkProtocol } from "./fixtures/protocol.js";
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 function fixture() {
@@ -493,6 +494,53 @@ test("Electron transfers service options separately from business bytes", async 
     assert.ok(call?.payload instanceof Uint8Array);
     assert.ok(call?.serviceOptions instanceof Uint8Array);
     assert.notDeepEqual(call.payload, call.serviceOptions);
+  } finally {
+    owner.close();
+    adapter.close();
+  }
+});
+
+test("Gateway v1 messages preserve Electron IPC calls and events", { timeout: 10000 }, async () => {
+  const { host, frame, adapter } = fixture();
+  const unary = bindHandlers(
+    Fixture,
+    {
+      echo(request, client) {
+        const id = client.options(EnvelopeSchema)?.id ?? request.id;
+        return create(EnvelopeSchema, { ...request, id });
+      },
+    },
+    { optionsSchema: EnvelopeSchema },
+  );
+  const streams = bindStreamHandlers(Fixture, {
+    async *watch(request) {
+      yield create(ChangedSchema, { value: { ...request, id: 0n } });
+    },
+  });
+  const owner = host.registerOwner(
+    "compat",
+    [...unary, ...streams],
+    [
+      {
+        name: ChangedSchema.typeName,
+        policy: "coalesce",
+        validate() {},
+        matches(payload, filter) {
+          assert.ok(filter);
+          return (
+            fromBinary(ChangedSchema, payload).value?.id === fromBinary(EnvelopeSchema, filter).id
+          );
+        },
+      },
+    ],
+  );
+  const renderer = frame();
+  try {
+    await checkProtocol(renderer.client, owner.manifest);
+    await checkEventProtocol(renderer.client, (bytes) =>
+      owner.publish(ChangedSchema.typeName, bytes),
+    );
+    assert.ok(renderer.requests.some((r) => r.operation === "unsubscribe"));
   } finally {
     owner.close();
     adapter.close();

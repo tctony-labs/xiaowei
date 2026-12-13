@@ -8,7 +8,7 @@ import {
   LoginRequestSchema,
   LoginResponseSchema,
 } from "proto-desktop-ts";
-import { runCodec } from "./codec-process.ts";
+import { runCodec } from "../../../tests/codec-process.ts";
 
 const [rust, go, swift] = process.argv.slice(2);
 assert.equal(Fixture.typeName, "testing.Fixture");

@@ -10,9 +10,9 @@ prepare:
     stamp=".prepare-ts"
     changed=false
     for file in pnpm-lock.yaml pnpm-workspace.yaml package.json \
-        contracts/out/proto-desktop-ts/package.json gateway/ts/package.json \
-        gateway/tests/package.json desktop/package.json mobile/package.json \
-        packages/*/package.json crates/*/napi/package.json; do
+        contracts/out/proto-desktop-ts/package.json contracts/out/proto-gateway-ts/package.json \
+        gateway/ts/package.json gateway/tests/package.json desktop/package.json \
+        mobile/package.json packages/*/package.json crates/*/napi/package.json; do
         if [ ! -f "$stamp" ] || [ "$file" -nt "$stamp" ]; then
             changed=true
             break
@@ -151,6 +151,7 @@ format:
     cargo fmt --all
     cd server && go fmt ./...
     cd contracts/out/proto-server-go && go fmt ./...
+    cd contracts/out/proto-gateway-go && go fmt ./...
 
 # Check without changing source or the Git index.
 check:
@@ -162,6 +163,8 @@ check:
     cd server && go vet ./...
     cd contracts/out/proto-server-go && test -z "$(gofmt -l .)"
     cd contracts/out/proto-server-go && go vet ./...
+    cd contracts/out/proto-gateway-go && test -z "$(gofmt -l .)"
+    cd contracts/out/proto-gateway-go && go vet ./...
 
 # Run regression tests.
 test:

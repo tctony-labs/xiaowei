@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { runCodec } from "./codec-process.ts";
+import { runCodec } from "../../../tests/codec-process.ts";
 
 test("codec subprocess preserves empty input and large binary output", () => {
   for (const input of [new Uint8Array(), new Uint8Array(2 * 1024 * 1024).fill(197)]) {

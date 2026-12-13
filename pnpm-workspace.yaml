@@ -1,5 +1,6 @@
 packages:
   - contracts/out/proto-desktop-ts
+  - contracts/out/proto-gateway-ts
   - gateway/ts
   - gateway/tests
   - desktop

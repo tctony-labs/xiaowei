@@ -1,0 +1,125 @@
+syntax = "proto3";
+
+package xiaowei.gateway.v1;
+
+import "google/protobuf/empty.proto";
+
+// Methods are addressed by package.Service.Method, types by their full PB names.
+// Calls infer the method kind from the operation. Registrations declare it explicitly.
+message Route {
+  string name = 1;
+  uint32 control_version = 2;
+  uint32 contract_version = 3;
+  string input = 4;
+  string output = 5;
+}
+
+message Failure {
+  string code = 1;
+  string message = 2;
+}
+
+// Limits for one server-streaming RPC. A zero total_ms disables the total deadline.
+message StreamPolicy {
+  uint32 max_chunk_bytes = 1;
+  uint32 queue_items = 2;
+  uint32 queue_bytes = 3;
+  uint32 max_owner_streams = 4;
+  uint32 max_caller_streams = 5;
+  uint32 open_timeout_ms = 6;
+  uint32 producer_idle_ms = 7;
+  uint32 consumer_idle_ms = 8;
+  uint32 total_ms = 9;
+}
+
+enum MethodKind {
+  METHOD_KIND_UNSPECIFIED = 0;
+  METHOD_KIND_UNARY = 1;
+  METHOD_KIND_SERVER_STREAMING = 2;
+}
+
+// Only unary methods can declare options_schema. Only streams carry stream_policy.
+message RouteRegistration {
+  Route route = 1;
+  MethodKind kind = 2;
+  optional string options_schema = 3;
+  uint32 timeout_ms = 4;
+  // Existing hosts accept concurrency limits beyond 32 bits.
+  uint64 max_concurrency = 5;
+  StreamPolicy stream_policy = 6;
+}
+
+enum EventBackpressure {
+  EVENT_BACKPRESSURE_UNSPECIFIED = 0;
+  EVENT_BACKPRESSURE_ORDERED = 1;
+  EVENT_BACKPRESSURE_COALESCE = 2;
+  EVENT_BACKPRESSURE_DROP = 3;
+}
+
+message EventDescriptor {
+  // Full PB name of the event payload.
+  string name = 1;
+  EventBackpressure policy = 2;
+}
+
+// A fixed snapshot of exports for this peer. It grants no permissions.
+message Manifest {
+  repeated RouteRegistration routes = 1;
+  repeated EventDescriptor events = 2;
+}
+
+message Call {
+  Route route = 1;
+  bytes payload = 2;
+  // Omitted and explicitly empty options are distinct.
+  optional bytes service_options = 3;
+  // An opaque reference resolved by the host.
+  bytes context_ref = 4;
+}
+
+message Result {
+  oneof outcome {
+    // An empty PB response is still data, never done or ack.
+    bytes data = 1;
+    StreamPolicy opened = 2;
+    google.protobuf.Empty done = 3;
+    google.protobuf.Empty ack = 4;
+    Failure error = 5;
+  }
+}
+
+// The subscribe request ID identifies the subscription within this generation.
+message Subscribe {
+  string event = 1;
+  optional bytes filter = 2;
+  // Retain intent across source replacement, never replay past events.
+  bool persistent = 3;
+}
+
+message Delivery {
+  string subscription_id = 1;
+  bytes payload = 2;
+}
+
+// No transport-specific prefix. Hello and ready have no ID.
+// Every request has a fresh ID. Its result echoes that ID.
+message Frame {
+  uint32 version = 1;
+  string generation = 2;
+  string id = 3;
+
+  oneof body {
+    Manifest hello = 4;
+    Manifest ready = 5;
+    Call invoke = 6;
+    string invoke_cancel = 7;
+    Call stream_open = 8;
+    string stream_next = 9;
+    string stream_cancel = 10;
+    Result result = 11;
+    Subscribe subscribe = 12;
+    // The original subscribe request ID.
+    string unsubscribe = 13;
+    Delivery deliver = 14;
+  }
+}
