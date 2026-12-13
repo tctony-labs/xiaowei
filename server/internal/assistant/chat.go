@@ -102,7 +102,7 @@ func (s *Server) Start(
 	}
 
 	ref, revoke := c.models.Authorize(llm.Grant{
-		Account: account, SessionID: id, InputID: inputID, ModelRef: llm.ModelRef,
+		Account: account, SessionID: id, InputID: inputID, ModelRef: s.model.Info.ModelRef,
 	})
 	request := &agent.StartRunRequest{
 		SessionId: id, InputId: inputID,

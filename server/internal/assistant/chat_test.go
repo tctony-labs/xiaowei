@@ -117,10 +117,12 @@ func blocked(t *testing.T) (*Server, context.Context, <-chan pending) {
 	path := socketPath(t)
 	startAgent(t, path)
 	calls := make(chan pending, 4)
-	generate := func(
+	fixture := llm.TestModel()
+	generate := fixture.Generate
+	fixture.Generate = func(
 		ctx context.Context, g llm.Grant, r *model.GenerateRequest,
 	) (gw.Source, error) {
-		source, err := llm.TestModel(ctx, g, r)
+		source, err := generate(ctx, g, r)
 		if err != nil {
 			return nil, err
 		}
@@ -135,7 +137,7 @@ func blocked(t *testing.T) (*Server, context.Context, <-chan pending) {
 			}
 		}, nil
 	}
-	s := onlineWithModel(t, path, generate)
+	s := onlineWithModel(t, path, fixture)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 	return s, ctx, calls
@@ -147,7 +149,7 @@ func checkCall(t *testing.T, ctx context.Context, calls <-chan pending,
 	select {
 	case p := <-calls:
 		if p.grant.Account != account || p.grant.SessionID != id ||
-			p.grant.InputID != input || p.grant.ModelRef != llm.ModelRef {
+			p.grant.InputID != input || p.grant.ModelRef != llm.TestModelRef {
 			t.Fatal("generation received the wrong grant")
 		}
 		return p
@@ -316,7 +318,7 @@ func connectFakeAgent(
 ) (*Server, *gw.Peer, *pb.Route, context.Context) {
 	t.Helper()
 	path := socketPath(t)
-	s, err := Listen(path)
+	s, err := Listen(path, llm.TestModel())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +356,7 @@ func connectFakeAgent(
 					return proto.Marshal(&agent.CreateSessionResponse{
 						Session: &agent.AgentSession{
 							SessionId:    "session-1",
-							Config:       &agent.AgentModelConfig{ModelRef: llm.ModelRef},
+							Config:       &agent.AgentModelConfig{ModelRef: llm.TestModelRef},
 							ModelName:    "Test Text",
 							ProviderName: "test",
 						},
@@ -417,7 +419,7 @@ func openGenerate(
 	ctx context.Context, peer *gw.Peer, route *pb.Route, ref []byte,
 ) error {
 	payload, err := proto.Marshal(&model.GenerateRequest{
-		ModelRef: llm.ModelRef,
+		ModelRef: llm.TestModelRef,
 		Messages: []*model.ChatMessage{{
 			Message: &model.ChatMessage_User{
 				User: &model.UserMessage{

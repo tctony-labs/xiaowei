@@ -12,9 +12,10 @@ import (
 )
 
 func TestGenerateRequiresCurrentGrant(t *testing.T) {
-	grant := Grant{Account: "alice", SessionID: "session", InputID: "input", ModelRef: ModelRef}
+	grant := Grant{Account: "alice", SessionID: "session", InputID: "input", ModelRef: TestModelRef}
 	calls := 0
-	model := func(_ context.Context, g Grant, _ *llm.GenerateRequest) (gw.Source, error) {
+	model := TestModel()
+	model.Generate = func(_ context.Context, g Grant, _ *llm.GenerateRequest) (gw.Source, error) {
 		if g != grant {
 			t.Fatal("mismatched grant")
 		}
@@ -38,13 +39,13 @@ func TestGenerateRequiresCurrentGrant(t *testing.T) {
 			t.Fatalf("expected %q, got %v", code, err)
 		}
 	}
-	req := &llm.GenerateRequest{ModelRef: ModelRef}
+	req := &llm.GenerateRequest{ModelRef: TestModelRef}
 	check(service, nil, req, "UNAUTHORIZED")
 	check(service, make([]byte, 32), req, "UNAUTHORIZED")
 	check(New(model), ref, req, "UNAUTHORIZED")
 	check(service, ref, &llm.GenerateRequest{ModelRef: "other"}, "UNAUTHORIZED")
 	check(service, ref, &llm.GenerateRequest{
-		ModelRef: ModelRef, Tools: []*llm.ToolDefinition{{Name: "unsupported"}},
+		ModelRef: TestModelRef, Tools: []*llm.ToolDefinition{{Name: "unsupported"}},
 	}, "INVALID_ARGUMENT")
 	check(service, ref, req, "")
 	revoke()

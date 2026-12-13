@@ -17,6 +17,7 @@ import (
 )
 
 type Config struct {
+	LLM      *LLM     `yaml:"llm"`
 	Server   Server   `yaml:"server"`
 	Database Database `yaml:"database"`
 	Auth     Auth     `yaml:"auth"`
@@ -126,6 +127,12 @@ func Load(path string) (Config, error) {
 		value, ok := fileEnv[name]
 		return value, ok
 	}
+	if cfg.LLM != nil {
+		cfg.LLM.APIKey, _ = lookup(cfg.LLM.EnvKey)
+		if err := cfg.LLM.validate(); err != nil {
+			return Config{}, err
+		}
+	}
 	if value, ok := lookup("XIAOWEI_TRUSTED_PROXY_CIDRS"); ok {
 		cfg.Server.TrustedProxyCIDRs = nil
 		if strings.TrimSpace(value) != "" {
@@ -206,7 +213,7 @@ func Load(path string) (Config, error) {
 // Validate the small explicit schema without echoing scalar values in YAML errors.
 func validateNode(node *yaml.Node, path string) error {
 	switch path {
-	case "", "server", "database", "auth", "server.rate_limit", "auth.rate_limit",
+	case "", "llm", "server", "database", "auth", "server.rate_limit", "auth.rate_limit",
 		"server.rate_limit.ip", "auth.rate_limit.login_ip",
 		"auth.rate_limit.login_email_ip", "auth.rate_limit.refresh_ip":
 		if node.Kind != yaml.MappingNode || node.Tag != "!!map" {
@@ -227,7 +234,8 @@ func validateNode(node *yaml.Node, path string) error {
 				return err
 			}
 		}
-	case "server.agent_socket", "server.listen_addr", "database.host", "database.name",
+	case "llm.api", "llm.model_id", "llm.model_ref", "llm.env_key", "llm.base_url",
+		"server.agent_socket", "server.listen_addr", "database.host", "database.name",
 		"database.user", "database.password", "database.ssl_mode",
 		"auth.access_token_ttl", "auth.refresh_token_ttl",
 		"server.rate_limit.ip.window", "auth.rate_limit.login_ip.window",
@@ -235,7 +243,8 @@ func validateNode(node *yaml.Node, path string) error {
 		if node.Kind != yaml.ScalarNode || node.Tag != "!!str" {
 			return fmt.Errorf("config %s must be a string (line %d)", path, node.Line)
 		}
-	case "database.port", "server.rate_limit.ip.limit", "auth.rate_limit.login_ip.limit",
+	case "llm.context_window", "llm.max_tokens",
+		"database.port", "server.rate_limit.ip.limit", "auth.rate_limit.login_ip.limit",
 		"auth.rate_limit.login_email_ip.limit", "auth.rate_limit.refresh_ip.limit":
 		if node.Kind != yaml.ScalarNode || node.Tag != "!!int" {
 			return fmt.Errorf("config %s must be an integer (line %d)", path, node.Line)

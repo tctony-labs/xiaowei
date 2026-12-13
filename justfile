@@ -201,4 +201,4 @@ android target="": prepare
 test-server-agent:
     cargo build --locked --target-dir target -p xiaowei-server-agent
     XIAOWEI_TEST_AGENT_BIN="$PWD/target/debug/xiaowei-server-agent" \
-        go -C server test -race -count=1 ./internal/assistant
+        go -C server test -race -count=1 ./internal/assistant ./internal/llm

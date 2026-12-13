@@ -11,7 +11,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const ModelRef = "test-text"
+type Model struct {
+	Info     *llm.ModelInfo
+	Generate GenerateFunc
+}
 
 type Grant struct {
 	Account   string
@@ -24,13 +27,13 @@ type GenerateFunc func(context.Context, Grant, *llm.GenerateRequest) (gw.Source,
 
 // A service and all of its grants belong to exactly one Gateway connection.
 type Service struct {
-	generate GenerateFunc
-	mu       sync.Mutex
-	grants   map[string]Grant
+	model  Model
+	mu     sync.Mutex
+	grants map[string]Grant
 }
 
-func New(generate GenerateFunc) *Service {
-	return &Service{generate: generate, grants: make(map[string]Grant)}
+func New(model Model) *Service {
+	return &Service{model: model, grants: make(map[string]Grant)}
 }
 
 func (s *Service) Authorize(grant Grant) ([]byte, func()) {
@@ -60,24 +63,20 @@ func (s *Service) Methods() []gw.Method {
 		StreamPolicy: gw.DefaultStreamPolicy(),
 	}
 	return []gw.Method{
-		{Registration: info, Handle: getModelInfo},
+		{Registration: info, Handle: s.getModelInfo},
 		{Registration: generate, Open: s.open, AcceptContextRef: true},
 	}
 }
 
-func getModelInfo(_ context.Context, _ *gw.Peer, data, _ []byte) ([]byte, error) {
+func (s *Service) getModelInfo(_ context.Context, _ *gw.Peer, data, _ []byte) ([]byte, error) {
 	var request llm.GetModelInfoRequest
 	if proto.Unmarshal(data, &request) != nil {
 		return nil, &gw.Error{Code: "INVALID_ARGUMENT", Message: "invalid model query"}
 	}
-	if request.ModelRef != ModelRef {
+	if request.ModelRef != s.model.Info.ModelRef {
 		return nil, &gw.Error{Code: "NOT_FOUND", Message: "model unavailable"}
 	}
-	return proto.Marshal(&llm.ModelInfo{
-		ModelRef: ModelRef, ProviderName: "test", Name: "Test Text",
-		Input:         []llm.ModelInput{llm.ModelInput_MODEL_INPUT_TEXT},
-		ContextWindow: 65536, MaxTokens: 4096,
-	})
+	return proto.Marshal(s.model.Info)
 }
 
 func (s *Service) open(ctx context.Context, _ *gw.Peer, data []byte) (gw.Source, error) {
@@ -95,7 +94,7 @@ func (s *Service) generateFor(ctx context.Context, ref, data []byte) (gw.Source,
 	if proto.Unmarshal(data, &request) != nil {
 		return nil, &gw.Error{Code: "INVALID_ARGUMENT", Message: "invalid generation request"}
 	}
-	if request.ModelRef != grant.ModelRef {
+	if request.ModelRef != grant.ModelRef || request.ModelRef != s.model.Info.ModelRef {
 		return nil, &gw.Error{Code: "UNAUTHORIZED", Message: "model not allowed"}
 	}
 	if len(request.Tools) != 0 {
@@ -106,5 +105,5 @@ func (s *Service) generateFor(ctx context.Context, ref, data []byte) (gw.Source,
 			return nil, &gw.Error{Code: "INVALID_ARGUMENT", Message: "tools unavailable"}
 		}
 	}
-	return s.generate(ctx, grant, &request)
+	return s.model.Generate(ctx, grant, &request)
 }

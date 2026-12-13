@@ -6,7 +6,7 @@
 
 ## What
 
-iOS 界面已经确认，先把登录与对话交互接入[正式客户端](../../../mobile/README.md)。后台已确认由 Go Server 和 Rust Agent 分别发布镜像，用 Compose 一起运行。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接，两个进程已通过测试模型跑通无工具多轮对话，尚未接入真实模型、客户端对话 API 和分镜像部署。
+iOS 界面已经确认，先把登录与对话交互接入[正式客户端](../../../mobile/README.md)。后台已确认由 Go Server 和 Rust Agent 分别发布镜像，用 Compose 一起运行。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接，两个进程已通过真实模型跑通无工具多轮对话，客户端对话 API 和分镜像部署待接入。
 
 ## How
 
@@ -48,7 +48,8 @@ flowchart LR
 - [x] S1b 完成 [UDS 双向一元调用](../../../gateway/README.md#unix-socket)，Go、Rust、TS 的九种组合均已互通。
 - [x] S2 完成 UDS 响应流、按需读取、远端取消和断线清理。
 - [x] S3 合并原服务端绑定和无工具对话两个切片。[Rust 入口](../../../server/agent/README.md)使用共享模型适配，Go 负责每轮授权，双进程联调通过。
-- [ ] S4 接入真实文本模型。S5a 可独立使用测试模型接认证 API。
+- [x] S4 接入[四种模型协议](../../../server/agent/README.md#模型配置)，Go 每次启动配置一个文本模型。
+- [ ] S5a 接入认证对话 API，可独立使用测试模型验收。
 
 ### Server 实施切片
 
@@ -75,7 +76,7 @@ flowchart LR
 | S5b · iOS 联调 | 从 xw-api 经 xiaowei-mobile、NSH 接入已认证的响应流和取消，复用登录连接与已有 UI | iOS 展示增量、停止并继续追问。切后台后已接纳的回答继续执行，回前台用快照替换旧视图，不丢失或重复拼接 |
 | S6 · 分镜像独立更新 | Compose 运行 Go 和 Rust 两个镜像，共享专用 socket 目录。Go 监听，Rust 主动连接和重连 | 回答中只替换 Agent，Go 和账号连接保持，未完成回答明确中断。新 Agent 可接收下一次输入，旧请求不自动重放 |
 
-**实施顺序**。S3 已完成。S4 与 S5 可并行，S5 沿用测试模型。最后用真实模型做 S6 验收。
+**实施顺序**。S4 已完成，接下来是 S5a 和 S5b。最后用真实模型做 S6 验收。
 
 **需要提前核对的边界**
 
@@ -83,6 +84,12 @@ flowchart LR
 - S6 暂按内存会话估算。独立更新不保证恢复历史，若首版要求 Agent 重启后继续原对话，另拆持久化与恢复。工具、任务调度和设备协作不在首版范围内。
 
 ## Outcome
+
+2026-12-13 S4 已完成。Go 通过 `go-llm` 接入 Chat Completions、Responses 和 Anthropic Messages。该版本未提供原生 Gemini 适配，使用 Google Gen AI Go SDK 调用 `streamGenerateContent`。供应商调用共用文本与事件转换，沿用现有 Gateway、Llm 契约和 Rust AgentHost。
+
+[双进程实测](../../../server/internal/assistant/live_test.go)先用同一代理的 `luna` 别名验证四种协议，再通过 Gemini 原生 `streamGenerateContent` 接口分别调用代理中的两个 Gemini 模型别名 `neon` 和 `hydrogen`。各组均完成两轮流式问答，第二轮正确复述第一轮代号。
+
+[协议测试](../../../server/internal/llm/model_test.go)核对路径、鉴权、用量和 503 不重试。[可控上游](../../../server/internal/assistant/provider_test.go)验证部分输出后失败、缺失终态、停止取消 HTTP 请求，以及同会话继续发送。
 
 2026-12-13 S3 已完成。Go 命令目录改为 `cmd/server` 和 `cmd/healthcheck`，二进制名称不变。桌面端和 [server/agent](../../../server/agent/README.md) 共用 [xw-agent-llm](../../../crates/xw-agent-llm/README.md)。复用原 Agent、Llm 和 Gateway 协议，未新增 proto。Rust 服务端依赖不含桌面入口和 napi。
 

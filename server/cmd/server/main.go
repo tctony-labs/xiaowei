@@ -18,6 +18,7 @@ import (
 	"github.com/tctony-labs/xiaowei/server/internal/config"
 	"github.com/tctony-labs/xiaowei/server/internal/db"
 	"github.com/tctony-labs/xiaowei/server/internal/httpapi"
+	"github.com/tctony-labs/xiaowei/server/internal/llm"
 	"github.com/tctony-labs/xiaowei/server/internal/scheduler"
 )
 
@@ -103,7 +104,11 @@ func serve(ctx context.Context, configPath string) error {
 	cfg.BootstrapAdmin = config.BootstrapAdmin{}
 
 	if cfg.Server.AgentSocket != "" {
-		agent, err := assistant.Listen(cfg.Server.AgentSocket)
+		model, err := llm.NewModel(ctx, cfg.LLM)
+		if err != nil {
+			return err
+		}
+		agent, err := assistant.Listen(cfg.Server.AgentSocket, model)
 		if err != nil {
 			return fmt.Errorf("listen for Agent: %w", err)
 		}

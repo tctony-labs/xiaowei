@@ -34,7 +34,7 @@ func startAgent(t *testing.T, path string) {
 		t.Skip("run just test-server-agent to exercise the Rust binary")
 	}
 	cmd := exec.Command(binary)
-	cmd.Env = append(os.Environ(), "XIAOWEI_AGENT_SOCKET="+path)
+	cmd.Env = []string{"XIAOWEI_AGENT_SOCKET=" + path}
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -47,12 +47,12 @@ func startAgent(t *testing.T, path string) {
 
 func online(t *testing.T, path string) *Server {
 	t.Helper()
-	return onlineWithModel(t, path, llm.TestModel)
+	return onlineWithModel(t, path, llm.TestModel())
 }
 
-func onlineWithModel(t *testing.T, path string, model llm.GenerateFunc) *Server {
+func onlineWithModel(t *testing.T, path string, model llm.Model) *Server {
 	t.Helper()
-	server, err := listen(path, model)
+	server, err := Listen(path, model)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func requireCode(t *testing.T, err error, code string) {
 
 func TestUnavailable(t *testing.T) {
 	path := socketPath(t)
-	server, err := Listen(path)
+	server, err := Listen(path, llm.TestModel())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestAgentConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if session.ModelName != "Test Text" || session.ProviderName != "test" ||
-		session.Config.ModelRef != llm.ModelRef || session.ModelInfoWarning != nil {
+		session.Config.ModelRef != llm.TestModelRef || session.ModelInfoWarning != nil {
 		t.Fatal("model information was not resolved through the reverse call")
 	}
 	repeat, err := s.Create(ctx, "alice", creation)

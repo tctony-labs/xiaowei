@@ -17,7 +17,7 @@ import (
 
 type Server struct {
 	listener *net.UnixListener
-	generate llm.GenerateFunc
+	model    llm.Model
 	cancel   context.CancelFunc
 	done     chan struct{}
 	mu       sync.Mutex
@@ -36,18 +36,14 @@ type connection struct {
 	owners map[string]string
 }
 
-func Listen(path string) (*Server, error) {
-	return listen(path, llm.TestModel)
-}
-
-func listen(path string, generate llm.GenerateFunc) (*Server, error) {
+func Listen(path string, model llm.Model) (*Server, error) {
 	listener, err := gw.Listen(path)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
-		listener: listener, cancel: cancel, done: make(chan struct{}), generate: generate,
+		listener: listener, cancel: cancel, done: make(chan struct{}), model: model,
 	}
 	go s.accept(ctx)
 	return s, nil
@@ -84,7 +80,7 @@ func (s *Server) accept(ctx context.Context) {
 			start:     gw.RouteFor(methods.ByName("StartRun")),
 			interrupt: gw.RouteFor(methods.ByName("InterruptRun")),
 			subscribe: gw.RouteFor(methods.ByName("SubscribeSession")),
-			models:    llm.New(s.generate),
+			models:    llm.New(s.model),
 			owners:    make(map[string]string),
 		}
 		handshake, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -163,13 +159,14 @@ func (s *Server) Create(
 	}
 	var result agent.CreateSessionResponse
 	err := c.invoke(ctx, c.create, nil, &agent.CreateSessionRequest{
-		ClientRequestId: requestID, Config: &agent.AgentModelConfig{ModelRef: llm.ModelRef},
+		ClientRequestId: requestID,
+		Config:          &agent.AgentModelConfig{ModelRef: s.model.Info.ModelRef},
 	}, &result)
 	if err != nil {
 		return nil, err
 	}
 	session := result.Session
-	if session.GetSessionId() == "" || session.GetConfig().GetModelRef() != llm.ModelRef ||
+	if session.GetSessionId() == "" || session.GetConfig().GetModelRef() != s.model.Info.ModelRef ||
 		session.ModelInfoWarning != nil || session.ModelName == "" {
 		return nil, &gw.Error{Code: "HANDLER_ERROR", Message: "invalid agent session"}
 	}
