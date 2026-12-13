@@ -9,7 +9,12 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const hook = join(root, "scripts/pre-commit.mjs");
 
-const goModules = ["server", "contracts/out/proto-server-go", "contracts/out/proto-gateway-go"];
+const goModules = [
+  "server",
+  "contracts/out/proto-server-go",
+  "contracts/out/proto-gateway-go",
+  "gateway/go",
+];
 
 function fixture(context) {
   const directory = mkdtempSync(join(tmpdir(), "xiaowei-pre-commit-"));

@@ -31,7 +31,7 @@ func startAgent(t *testing.T, path string) {
 	t.Helper()
 	binary := os.Getenv("XIAOWEI_TEST_AGENT_BIN")
 	if binary == "" {
-		t.Skip("run just test-server-agent to exercise the Rust binary")
+		t.Skip("run just test to exercise the Rust binary")
 	}
 	cmd := exec.Command(binary)
 	cmd.Env = []string{"XIAOWEI_AGENT_SOCKET=" + path}

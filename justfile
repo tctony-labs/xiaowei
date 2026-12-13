@@ -132,7 +132,7 @@ inspect *args:
 storybook:
     pnpm --dir desktop storybook
 
-# Start the interactive Go development server.
+# Start PostgreSQL, Go server and Rust Agent for local development.
 server:
     node scripts/dev/server.mjs
 
@@ -176,7 +176,9 @@ test:
     cargo test --workspace --locked
     pnpm test
     pnpm contracts:test
-    cd server && go test ./...
+    cargo build --locked --target-dir target -p xiaowei-server-agent
+    XIAOWEI_TEST_AGENT_BIN="$PWD/target/debug/xiaowei-server-agent" \
+        go -C server test -race -count=1 ./...
 
 # Build desktop bundles and Go server.
 build:
@@ -196,9 +198,3 @@ ios target="": prepare
 [positional-arguments]
 android target="": prepare
     @node scripts/mobile/dev.mjs android "$1"
-
-# Run Go integration tests with a freshly built Rust Agent on private Unix sockets.
-test-server-agent:
-    cargo build --locked --target-dir target -p xiaowei-server-agent
-    XIAOWEI_TEST_AGENT_BIN="$PWD/target/debug/xiaowei-server-agent" \
-        go -C server test -race -count=1 ./internal/assistant ./internal/llm

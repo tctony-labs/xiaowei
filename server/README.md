@@ -37,9 +37,38 @@
 
 ## 本地开发
 
-安装 Node.js（版本要求见根目录 [package.json](../package.json)）、Go、just 和 Docker Compose。日常在 Docker 中运行 PostgreSQL，在本机运行 Go；以下命令在仓库根目录执行。
+安装 Node.js（版本要求见根目录 [package.json](../package.json)）、Go、Rust（含 Cargo）、just 和 Docker Compose。日常在 Docker 中运行 PostgreSQL，在本机运行 Go 和 Rust Agent；以下命令在仓库根目录执行。
 
-共享 PostgreSQL 通过独立入口管理：
+在目标工作区的交互终端中运行以下命令。保留该终端的 TTY，用于确认端口接管和独立重启服务。
+
+```sh
+just server
+```
+
+`just server` 依次检查配置、检查 HTTP 端口并处理接管确认、确保共享 PostgreSQL 就绪，最后分别编译并直接启动 Go server 和 Rust Agent。端口接管回答 `no` 时不会操作数据库。Go 默认监听 `127.0.0.1:10001`，连接 Docker 数据库的 `127.0.0.1:5432`。
+
+每次启动在 `/tmp/xw-server-<随机串>/agent.sock` 创建专用 Unix socket。父目录权限为 `0700`。启动器打印路径并通过 `XIAOWEI_AGENT_SOCKET` 传给两个进程，覆盖本地配置的 socket 路径。Go 监听，Rust 主动连接。看到 `Agent connected to Go server` 表示握手成功。未设置 [`llm`](agent/README.md#模型配置) 时使用测试模型。
+
+单独重启任一服务会复用路径并重新连接，当前内存对话随连接断开而清空。编译失败保留原进程，可以按同一个键重试。Ctrl+C 或关闭终端会停止两个进程并清理临时目录。
+
+运行终端支持直接按键，无需回车：
+
+| 按键 | 行为 |
+| --- | --- |
+| `r` | 重新编译并重启 Go server，保留 Rust Agent |
+| `a` | 重新编译并重启 Rust Agent，保留 Go server |
+| `h` | 显示帮助 |
+| `Ctrl+C` | 退出 Go server、Rust Agent 和控制脚本，保留共享 PostgreSQL 运行 |
+
+本地配置文件的准备统一放在 `scripts/dev/server-config.mjs`。`just server` 在 `.env` 或 `server.yaml` 缺失时，分别从同目录的 `.env.example`／`server.example.yaml` 自动复制并继续启动；已有文件不覆盖。`just db start`／`restart` 只准备共享 `.env`，不要求应用的 `server.yaml` 存在。`.env` 同时包含数据库和其他服务端设置，配置准备逻辑不属于 PostgreSQL 生命周期脚本。
+
+两份模板使用本地开发密码 `password`，默认本地开发无需修改配置；调整密码时修改 `.env` 中的 `XIAOWEI_DATABASE_PASSWORD` 即可。配置内容由 Docker Compose 与 Go server 在启动时校验。重复启动数据库不会重启配置未变化的正常容器。
+
+需要首个登录账号时，在 `.env` 中设置管理员初始化邮箱和密码；具体规则见 [首次管理员初始化](docs/authentication.md#首次管理员初始化)。
+
+首次启动时，开发脚本 `scripts/dev/server.mjs` 在运行 Go 前检查配置中的监听地址能否绑定；配置优先级为默认值 < YAML < `.env` < 外部进程环境变量。地址被占用时调用本机 `lsof`／`ps` 报告监听地址、PID、父进程和 cwd，并在终端询问是否终止已展示的监听进程：输入 `yes`／`y` 后发送 SIGTERM，确认端口释放后继续本次启动；输入 `no`、直接回车或结束输入则退出。确认后会重新核对进程身份；信息不足、终止失败或端口五秒内未释放时停止，不自动强杀。非交互终端不终止占用者。接管只终止监听进程，保留对方控制脚本及 Docker 依赖。`r` 不执行预检；预检释放端口后仍可能发生竞争，最终以 Go 的实际监听结果为准。
+
+需要单独管理共享 PostgreSQL 时，可使用以下命令。日常启动无需提前运行 `just db start`。
 
 ```sh
 just db start
@@ -49,30 +78,6 @@ just db status
 ```
 
 `start` 创建或启动数据库并等待就绪；`stop` 停止数据库，保留容器与数据卷；`restart` 先停止再启动；`status` 只查询容器状态、健康状态和端口。停止或重启会影响所有工作区的数据库连接。
-
-本地配置文件的准备统一放在 `scripts/dev/server-config.mjs`。`just server` 在 `.env` 或 `server.yaml` 缺失时，分别从同目录的 `.env.example`／`server.example.yaml` 自动复制并继续启动；已有文件不覆盖。`just db start`／`restart` 只准备共享 `.env`，不要求应用的 `server.yaml` 存在。`.env` 同时包含数据库和其他服务端设置，配置准备逻辑不属于 PostgreSQL 生命周期脚本。
-
-两份模板使用本地开发密码 `password`，默认本地开发无需修改配置；调整密码时修改 `.env` 中的 `XIAOWEI_DATABASE_PASSWORD` 即可。配置内容由 Docker Compose 与 Go server 在启动时校验。重复启动数据库不会重启配置未变化的正常容器。
-
-需要首个登录账号时，在 `.env` 中设置管理员初始化邮箱和密码；具体规则见 [首次管理员初始化](docs/authentication.md#首次管理员初始化)。
-
-在目标工作区的交互终端中运行以下命令。保留该终端的 TTY，用于确认端口接管和按 `r` 重启。
-
-```sh
-just server
-```
-
-`just server` 依次检查配置、检查 HTTP 端口并处理接管确认、确保共享 PostgreSQL 就绪，最后启动 Go server；端口接管回答 `no` 时不会操作数据库。Go 默认监听 `127.0.0.1:10001`，连接 Docker 数据库的 `127.0.0.1:5432`。
-
-首次启动时，开发脚本 `scripts/dev/server.mjs` 在运行 Go 前检查配置中的监听地址能否绑定；配置优先级为默认值 < YAML < `.env` < 外部进程环境变量。地址被占用时调用本机 `lsof`／`ps` 报告监听地址、PID、父进程和 cwd，并在终端询问是否终止已展示的监听进程：输入 `yes`／`y` 后发送 SIGTERM，确认端口释放后继续本次启动；输入 `no`、直接回车或结束输入则退出。确认后会重新核对进程身份；信息不足、终止失败或端口五秒内未释放时停止，不自动强杀。非交互终端不终止占用者。接管只终止监听进程，保留对方控制脚本及 Docker 依赖。`r` 不执行预检；预检释放端口后仍可能发生竞争，最终以 Go 的实际监听结果为准。
-
-运行终端支持直接按键，无需回车：
-
-| 按键 | 行为 |
-| --- | --- |
-| `r` | 重新编译并重启 Go server，保留依赖容器 |
-| `h` | 显示帮助 |
-| `Ctrl+C` | 退出当前 Go server 与控制脚本，保留共享 PostgreSQL 运行 |
 
 依赖清单位于 `deploy/compose.yaml`，不包含小微 server，后续新增依赖也放入这份清单。数据库用户名、库名与密码的初始化设置只作用于空数据卷，重建容器不会修改已有数据库中的账号。
 
@@ -111,7 +116,7 @@ curl -f -X POST -H 'Content-Type: application/json' -d '{}' \
 
 测试与实现并排放置。
 
-从仓库根目录运行 `just test-server-agent`，用独立的 Rust 二进制和 Go 测试进程验证内部调用。
+仓库根目录的 `just test` 包含 Go 与 Rust 联调测试。测试自行启动临时 Agent，结束后退出，无需先运行 `just server`。设置下述 `XIAOWEI_TEST_DATABASE_URL` 后，同一命令还会通过真实登录和 WebSocket 运行[对话集成测试](cmd/server/assistant_integration_test.go)。
 
 在 `server/` 中执行：
 

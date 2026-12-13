@@ -1,14 +1,13 @@
 import { execFileSync, spawn } from "node:child_process";
 import { lookup } from "node:dns/promises";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface, emitKeypressEvents } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { parseEnv, styleText } from "node:util";
+import { parseEnv } from "node:util";
 import { load } from "js-yaml";
-import { stopProcessGroup } from "./dev-process.mjs";
 import { start as startPostgres } from "./pgsql.mjs";
 import { ensureServerConfiguration } from "./server-config.mjs";
 
@@ -182,143 +181,166 @@ function reportPortUsers(port, host, print) {
   }
 }
 
+async function terminate(task) {
+  if (!task) return;
+  task.child.kill("SIGTERM");
+  const force = setTimeout(() => task.child.kill("SIGKILL"), 5000);
+  try {
+    await task.closed;
+  } finally {
+    clearTimeout(force);
+  }
+}
+
 export function runServerDevelopment({
   input = process.stdin,
   signals = process,
   print = console.log,
-  startServer = () =>
-    spawn("go", ["run", "./cmd/server"], {
-      cwd: join(workspace, "server"),
-      detached: true,
-      stdio: ["ignore", "inherit", "inherit"],
-    }),
-  stopServer = stopProcessGroup,
+  spawnProcess = spawn,
 } = {}) {
-  let child;
-  let closed;
-  let queue = Promise.resolve();
-  let stopping = false;
-  let restarting = false;
-  let stopped;
-  const wasRaw = input.isRaw;
-
-  function start() {
-    print("启动 Go server……");
-    signals.exitCode = 0;
-    child = startServer();
-    closed = new Promise((resolve) => child.once("close", resolve));
-    child.on("error", (error) => {
-      signals.exitCode = 1;
-      print(`Go server 启动失败：${error.message}`);
-    });
-    child.on("exit", (code, signal) => {
-      if (!stopping && !restarting && (code || signal)) {
-        signals.exitCode = code || 1;
-        print(`Go server 已退出（${code ?? signal}），按 r 重试。`);
-      }
-    });
-  }
-
-  async function restart() {
-    restarting = true;
-    try {
-      await stopServer(child, closed);
-      if (!stopping) start();
-    } finally {
-      restarting = false;
-    }
-  }
-
-  const commands = [
-    { key: "r", description: "重新编译并重启 Go server", run: restart },
-    { key: "h", description: "显示命令列表", run: () => showHelp() },
+  // Keep sun_path short even for deeply nested worktrees on macOS.
+  const directory = mkdtempSync("/tmp/xw-server-");
+  const socket = join(directory, "agent.sock");
+  const services = [
+    {
+      key: "r",
+      name: "Go server",
+      cwd: join(workspace, "server"),
+      build: ["go", "build", "-o", "bin/xiaowei-server", "./cmd/server"],
+      binary: join(workspace, "server/bin/xiaowei-server"),
+      env: { ...process.env, XIAOWEI_AGENT_SOCKET: socket },
+    },
+    {
+      key: "a",
+      name: "Rust Agent",
+      cwd: workspace,
+      build: ["cargo", "build", "--locked", "--target-dir", "target", "-p", "xiaowei-server-agent"],
+      binary: join(workspace, "target/debug/xiaowei-server-agent"),
+      env: { XIAOWEI_AGENT_SOCKET: socket },
+    },
   ];
+  const wasRaw = input.isRaw;
+  const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const terminalEvents = ["end", "close", "error"];
+  let building;
+  let stopping;
+  let queue = Promise.resolve();
+
+  function launch([command, ...args], cwd, env) {
+    const child = spawnProcess(command, args, {
+      cwd,
+      env,
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    let failure;
+    child.on("error", (error) => {
+      failure = error.message;
+    });
+    const closed = new Promise((resolve) => {
+      child.once("close", (code, signal) => resolve(failure ?? code ?? signal));
+    });
+    return { child, closed };
+  }
+
+  function reportFailure(service, message) {
+    signals.exitCode = 1;
+    print(`${service.name} ${message}，按 ${service.key} 重试。`);
+    if (!input.isTTY) void stop();
+  }
+
+  async function restart(service) {
+    if (stopping) return;
+    print(`编译 ${service.name}……`);
+    building = launch(service.build, service.cwd);
+    const result = await building.closed;
+    building = undefined;
+    if (stopping) return;
+    if (result !== 0) {
+      reportFailure(service, `编译失败（${result}）`);
+      return;
+    }
+
+    const previous = service.running;
+    service.running = undefined;
+    await terminate(previous);
+    if (stopping) return;
+    // Only this launcher owns the directory. A crashed Go listener can leave its socket behind.
+    if (service.key === "r") rmSync(socket, { force: true });
+    const task = launch([service.binary], service.cwd, service.env);
+    service.running = task;
+    if (services.every((entry) => entry.running)) signals.exitCode = 0;
+    task.closed.then((status) => {
+      if (stopping || service.running !== task) return;
+      service.running = undefined;
+      reportFailure(service, `已退出（${status}）`);
+    });
+  }
+
+  function enqueue(service) {
+    queue = queue
+      .then(() => restart(service))
+      .catch((error) => {
+        if (!stopping) reportFailure(service, `启动失败（${error.message}）`);
+      });
+  }
 
   function showHelp() {
-    const entries = commands.map(({ key, description }) => `  ${key}  ${description}`);
     print(
       [
         "\n服务端开发命令（直接按键，无需回车）：",
-        ...entries,
-        "  Ctrl+C  退出 Go server，保留共享 PostgreSQL\n",
+        ...services.map(({ key, name }) => `  ${key}  重新编译并重启 ${name}`),
+        "  h  显示命令列表",
+        "  Ctrl+C  退出 Go 和 Rust，保留共享 PostgreSQL\n",
       ].join("\n"),
     );
   }
 
-  function announce(key, description) {
-    const label = styleText(["bold", "magentaBright"], `[${key}] ${description}`);
-    print(`\n${"─".repeat(56)}\n${label}\n${"─".repeat(56)}`);
-  }
-
   function onKey(text, key) {
-    if (key?.ctrl && key.name === "c") {
-      if (!stopping) announce("Ctrl+C", "退出服务端开发实例");
-      void stop();
-      return;
-    }
-    if (stopping || key?.ctrl || key?.meta) return;
-    const command = commands.find((command) => command.key === text);
-    if (!command) return;
-    if (command.key === "h") {
-      announce(command.key, command.description);
-      return showHelp();
-    }
-    queue = queue
-      .then(async () => {
-        if (stopping) return;
-        announce(command.key, command.description);
-        await command.run();
-      })
-      .catch((error) => {
-        if (!stopping) print(`服务端开发命令失败：${error.message}`);
-      });
+    if (key?.ctrl && key.name === "c") return void stop();
+    if (key?.ctrl || key?.meta) return;
+    if (text === "h") return showHelp();
+    const service = services.find((entry) => entry.key === text);
+    if (service) enqueue(service);
   }
 
   function stop() {
-    if (stopped) return stopped;
-    stopping = true;
-    input.off("keypress", onKey);
-    if (input.isTTY) {
-      input.setRawMode(Boolean(wasRaw));
-      input.pause();
-    }
-    stopped = queue
-      .then(() => stopServer(child, closed))
-      .then(() => print("服务端开发实例已退出；共享 PostgreSQL 请用 just db 管理。"))
+    if (stopping) return stopping;
+    stopping = Promise.resolve()
+      .then(async () => {
+        if (input.isTTY) {
+          input.off("keypress", onKey);
+          input.pause();
+        }
+        await Promise.all([
+          terminate(building),
+          queue,
+          ...services.map((service) => terminate(service.running)),
+        ]);
+        rmSync(directory, { recursive: true, force: true });
+        if (input.isTTY && !input.destroyed) input.setRawMode(Boolean(wasRaw));
+      })
       .catch((error) => {
-        print(`服务端退出失败：${error.message}`);
         signals.exitCode = 1;
+        print(`服务端退出失败：${error.message}`);
       })
       .finally(() => {
-        signals.off("SIGINT", onInterrupt);
-        signals.off("SIGTERM", onTerminate);
+        for (const signal of stopSignals) signals.off(signal, stop);
+        for (const event of terminalEvents) input.off(event, stop);
       });
-    return stopped;
+    return stopping;
   }
 
-  function stopFromSignal(signal) {
-    if (!stopping) announce(signal, "收到停止请求，正在退出服务端开发实例");
-    void stop();
-  }
-
-  function onInterrupt() {
-    stopFromSignal("SIGINT");
-  }
-
-  function onTerminate() {
-    stopFromSignal("SIGTERM");
-  }
-
-  start();
-  signals.on("SIGINT", onInterrupt);
-  signals.on("SIGTERM", onTerminate);
+  for (const signal of stopSignals) signals.on(signal, stop);
+  print(`Agent socket: ${socket}`);
   if (input.isTTY) {
+    for (const event of terminalEvents) input.on(event, stop);
     emitKeypressEvents(input);
     input.setRawMode(true);
     input.on("keypress", onKey);
     input.resume();
     showHelp();
   }
+  for (const service of services) enqueue(service);
   return { stop, idle: () => queue };
 }
 
@@ -331,6 +353,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const abort = () => cancellation.abort();
     process.on("SIGINT", abort);
     process.on("SIGTERM", abort);
+    process.on("SIGHUP", abort);
     let ready = false;
     try {
       ensureServerConfiguration();
@@ -343,7 +366,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     } finally {
       process.off("SIGINT", abort);
       process.off("SIGTERM", abort);
+      process.off("SIGHUP", abort);
     }
-    if (ready) runServerDevelopment();
+    if (ready && !cancellation.signal.aborted) runServerDevelopment();
   }
 }

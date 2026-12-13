@@ -2,7 +2,7 @@
 
 独立 Rust 二进制。使用 [xw-agent](../../crates/xw-agent/README.md) 管理内存会话，通过 [xw-agent-llm](../../crates/xw-agent-llm/README.md) 反向调用 Go 模型服务。没有桌面端或 napi 依赖。
 
-Go 只有在配置 `server.agent_socket` 或 `XIAOWEI_AGENT_SOCKET` 时才监听。路径必须为绝对路径，父目录由宿主提前创建，只允许两个服务访问。Rust 从进程环境读取 `XIAOWEI_AGENT_SOCKET`，默认连接 `/run/xiaowei/gateway.sock`。Go 只接纳一个活跃连接，Rust 断开后退避重连。每条连接拥有独立的内存会话，断开后未完成请求不重放。
+本地运行使用 [`just server`](../README.md#本地开发)，启动器自动分配 socket。单独启动 Go 时，只有在配置 `server.agent_socket` 或 `XIAOWEI_AGENT_SOCKET` 时才监听。路径必须为绝对路径，父目录由宿主提前创建，只允许两个服务访问。Rust 从进程环境读取 `XIAOWEI_AGENT_SOCKET`，默认连接 `/run/xiaowei/gateway.sock`。Go 只接纳一个活跃连接，Rust 断开后退避重连。每条连接拥有独立的内存会话，断开后未完成请求不重放。
 
 Go 的 [assistant](../internal/assistant/chat.go) 提供创建、观察、发送、停止四个内部操作。调用方传入可信账号 ID，Go 检查会话归属。Rust 只接收文本，不注册工具。会话订阅先给出快照，随后推送增量和终态。取消订阅不会停止生成，显式停止指定会话和轮次，结果以 `RunCompleted` 为准。
 
@@ -29,15 +29,13 @@ Go 的 [assistant](../internal/assistant/chat.go) 提供创建、观察、发送
 
 ## 验证
 
-从仓库根目录执行以下命令。集成测试使用独立临时 socket 和测试模型，无需数据库或模型凭据。
-
-```sh
-cargo build --locked -p xiaowei-server-agent
-just test-server-agent
-```
+仓库根目录的 `just test` 包含 Go 与 Rust 的联调测试，默认使用独立临时 socket 和测试模型，无需数据库或模型凭据。设置[测试数据库](../README.md#测试与构建)后，额外验证登录、认证对话、断线恢复和账号隔离，模型请求只访问本地测试服务。
 
 需要实测时，将 `XIAOWEI_TEST_LLM_CONFIG` 指向包含 `llm` 的完整 Go 配置文件。以下命令通过私有 socket 启动独立的 Rust Agent，向配置的供应商发送两轮测试消息，可能产生费用。
 
 ```sh
-XIAOWEI_TEST_LLM_CONFIG="$PWD/server/config/server.yaml" just test-server-agent
+cargo build --locked --target-dir target -p xiaowei-server-agent
+XIAOWEI_TEST_AGENT_BIN="$PWD/target/debug/xiaowei-server-agent" \
+    XIAOWEI_TEST_LLM_CONFIG="$PWD/server/config/server.yaml" \
+    go -C server test -count=1 -run '^TestLiveModel$' ./internal/assistant
 ```

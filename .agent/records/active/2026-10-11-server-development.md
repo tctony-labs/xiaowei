@@ -183,6 +183,8 @@ HTTP／WebSocket 接入层负责协议适配，账号规则在 `server/internal/
 
 ## Outcome
 
+2026-12-13 [Super Agent S5a.1](2026-11-30-super-agent.md#outcome) 已将 Rust Agent 接入 [本地开发入口](../../../server/README.md#本地开发)，共享 PostgreSQL 的管理方式不变。
+
 2026-12-13 [Super Agent S5a](2026-11-30-super-agent.md#outcome) 复用既有账号、认证连接和 WS 响应流。共享 API 注册新增仅限认证 WS 的服务端流类型，一元方法维持原 HTTP／WS 规则。未启用 Agent 时登录、健康检查和网络导出保持原样。真实 PostgreSQL 下的认证、HTTP 与 WebSocket 回归通过。
 
 2026-10-25 服务端边界清理完成。用户确认 xwapi 仅是客户端访问层，服务端只实现对应接口及 HTTP／WebSocket 规范。Go 协议实现移入 `server/internal/httpapi/ws/`，删除独立的 `internal/xwapi/` 包、允许客户端导出的开关、客户端接口表、反向 Invoke／Stream／Subscribe 及专用流消费和测试分支。通知只向当前认证连接交付并等待确认；服务端接口、响应流、订阅、取消、并发与退出清理保留。旧帧版本 1、控制／契约版本 3／1、短接口地址和服务端 manifest 保持兼容；新增实际握手测试确认客户端声明方法或事件都会被拒绝。

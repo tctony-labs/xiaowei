@@ -50,7 +50,7 @@ flowchart LR
 - [x] S3 合并原服务端绑定和无工具对话两个切片。[Rust 入口](../../../server/agent/README.md)使用共享模型适配，Go 负责每轮授权，双进程联调通过。
 - [x] S4 接入[四种模型协议](../../../server/agent/README.md#模型配置)，Go 每次启动配置一个文本模型。
 - [x] S5a 接入认证对话 API，已通过真实登录和独立测试客户端验收。
-- [ ] S5a.1 完善本地开发入口，联动启动、独立重启和退出 Go Server 与 Rust Agent。
+- [x] S5a.1 完善本地开发入口，联动启动、独立重启和退出 Go Server 与 Rust Agent。
 - [ ] S5b 将 iOS 现有对话界面接到认证响应流。
 
 ### Server 实施切片
@@ -80,7 +80,7 @@ flowchart LR
 | S5b · iOS 联调 | 从 xw-api 经 xiaowei-mobile、NSH 接入已认证的响应流和取消，复用登录连接与已有 UI | iOS 展示增量、停止并继续追问。切后台后已接纳的回答继续执行，回前台用快照替换旧视图，不丢失或重复拼接 |
 | S6 · 分镜像独立更新 | Compose 运行 Go 和 Rust 两个镜像，共享专用 socket 目录。Go 监听，Rust 主动连接和重连 | 回答中只替换 Agent，Go 和账号连接保持，未完成回答明确中断。新 Agent 可接收下一次输入，旧请求不自动重放 |
 
-**实施顺序**。S5a 已完成，先完成 S5a.1 本地开发入口，再做 S5b。最后用真实模型做 S6 验收。
+**实施顺序**。S5a 和 S5a.1 已完成，接下来做 S5b。最后用真实模型做 S6 验收。
 
 **需要提前核对的边界**
 
@@ -88,6 +88,12 @@ flowchart LR
 - S6 暂按内存会话估算。独立更新不保证恢复历史，若首版要求 Agent 重启后继续原对话，另拆持久化与恢复。工具、任务调度和设备协作不在首版范围内。
 
 ## Outcome
+
+2026-12-13 S5a.1 已完成。[本地开发入口](../../../server/README.md#本地开发)统一为 `just server`。每次启动使用独立的临时 socket。Go 和 Rust 二进制直接由控制脚本管理，避免原来的脱离终端进程组残留。联调测试并入 `just test`。
+
+隔离 Compose 和伪终端验收通过。检查未登录时的对话鉴权、HTTP 就绪和 UDS 握手，分别按 `r`、`a` 后只有目标进程换新，连接恢复。强制终止 Go 后按 `r` 也能清理遗留 socket 并重新连接。Ctrl+C 和关闭终端均释放两个进程、HTTP 端口和临时目录，数据库仍健康。
+
+启动脚本 25 项测试、`just check` 和使用独立 PostgreSQL 的完整 `just test` 通过。格式化测试的临时仓库已补齐 `gateway/go`，Go 竞态测试使用本次构建的 Rust Agent。
 
 2026-12-13 S5a 已完成。[认证对话契约](../../../contracts/proto/xiaowei/server/assistant.proto)由 Go 按登录身份关联主会话。每个账号在当前 UDS 连接上使用稳定创建键，发送与停止校验会话归属。未配置 Agent socket 时保持原有接口集合。[容量与重启限制](../../../server/agent/README.md#登录后的对话)沿用内存会话策略。
 

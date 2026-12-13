@@ -9,12 +9,13 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -292,7 +293,7 @@ test("Docker startup failure is propagated without claiming dependencies are rea
   assert.ok(!output.includes("共享 PostgreSQL 已就绪。"));
 });
 
-function fixture(context, overrides = {}, tty = true) {
+async function fixture(context, tty = true) {
   const input = new PassThrough();
   input.isTTY = tty;
   input.isRaw = false;
@@ -300,119 +301,143 @@ function fixture(context, overrides = {}, tty = true) {
     input.isRaw = value;
   };
   const signals = new EventEmitter();
-  const events = [];
   const children = [];
+  const builds = [];
   const output = [];
   const controller = runServerDevelopment({
     input,
     signals,
     print: (line) => output.push(stripVTControlCharacters(line)),
-    startServer: () => {
-      events.push("start");
+    spawnProcess(command, args, options) {
       const child = new EventEmitter();
-      child.exitCode = null;
-      child.finish = (code = 0) => {
-        child.exitCode = code;
-        child.emit("exit", code);
-        child.emit("close", code);
+      Object.assign(child, { command, args, options, kills: [] });
+      child.kill = (signal) => {
+        child.kills.push(signal);
+        queueMicrotask(() => child.emit("close", null, signal));
       };
-      children.push(child);
+      if (args[0] === "build") {
+        builds.push(child);
+        if (builds.length <= 2) setImmediate(() => child.emit("close", 0));
+      } else {
+        children.push(child);
+      }
       return child;
     },
-    stopServer: async (child, closed) => {
-      events.push("stop");
-      if (child.exitCode === null) child.finish();
-      await closed;
-    },
-    ...overrides,
   });
   context.after(async () => {
     await controller.stop();
     input.destroy();
   });
-  return { input, signals, events, children, output, controller };
+  await controller.idle();
+  return { input, signals, children, builds, output, controller };
 }
 
-test("r restarts only Go in order and R no longer restarts shared dependencies", async (context) => {
-  const state = fixture(context);
-  state.input.write("R");
-  await state.controller.idle();
-  assert.deepEqual(state.events, ["start"]);
-  state.input.write("rr");
-  await state.controller.idle();
-  assert.deepEqual(state.events, ["start", "stop", "start", "stop", "start"]);
-  state.input.write("h");
-  assert.match(state.output.at(-1), /保留共享 PostgreSQL/);
+test("builds and owns both binaries with one private socket per launch", async (context) => {
+  const { children, builds, controller, output } = await fixture(context);
+  const [go, agent] = children;
+  assert.deepEqual(
+    builds.map((child) => child.command),
+    ["go", "cargo"],
+  );
+  assert.match(go.command, /bin\/xiaowei-server$/);
+  assert.match(agent.command, /debug\/xiaowei-server-agent$/);
+  assert.ok(children.every((child) => !child.options.detached));
+  const socket = go.options.env.XIAOWEI_AGENT_SOCKET;
+  assert.deepEqual(agent.options.env, { XIAOWEI_AGENT_SOCKET: socket });
+  assert.match(socket, /^\/tmp\/xw-.*\/agent\.sock$/);
+  assert.equal(statSync(dirname(socket)).mode & 0o777, 0o700);
+  assert.ok(output.some((line) => line.includes(socket)));
+  const other = await fixture(context);
+  assert.notEqual(socket, other.children[0].options.env.XIAOWEI_AGENT_SOCKET);
+  await controller.stop();
+  assert.ok(!existsSync(dirname(socket)));
 });
 
-test("Ctrl+C during restart skips replacement and queued restarts", async (context) => {
-  let releaseStop;
-  let first = true;
-  const state = fixture(context, {
-    stopServer: async (child, closed) => {
-      state.events.push("stop");
-      if (first) {
-        first = false;
-        await new Promise((resolve) => {
-          releaseStop = resolve;
-        });
-      }
-      if (child.exitCode === null) child.finish();
-      await closed;
-    },
-  });
-  state.input.write("rr");
+test("r and a rebuild only the selected service and keep the socket path", async (context) => {
+  const { input, children, builds, controller, output } = await fixture(context);
+  input.write("Rrah");
+  assert.match(output.at(-1), /保留共享 PostgreSQL/);
   await new Promise(setImmediate);
-  state.input.write("\x03");
-  releaseStop();
-  await state.controller.stop();
-  assert.equal(state.children.length, 1);
-  assert.equal(state.input.isRaw, false);
-  assert.equal(state.signals.listenerCount("SIGTERM"), 0);
+  assert.equal(builds[2].command, "go");
+  builds[2].emit("close", 0);
+  await new Promise(setImmediate);
+  assert.deepEqual(children[0].kills, ["SIGTERM"]);
+  assert.deepEqual(children[1].kills, []);
+  assert.equal(builds[3].command, "cargo");
+  builds[3].emit("close", 0);
+  await controller.idle();
+  assert.deepEqual(children[1].kills, ["SIGTERM"]);
+  assert.equal(children[2].command, children[0].command);
+  assert.equal(children[3].command, children[1].command);
+  const socket = children[0].options.env.XIAOWEI_AGENT_SOCKET;
+  assert.ok(children.every((child) => child.options.env.XIAOWEI_AGENT_SOCKET === socket));
 });
 
-test("cleanup failure blocks replacement and reports failed exit", async (context) => {
-  const state = fixture(context, {
-    stopServer: async () => {
-      throw new Error("group still alive");
-    },
+test("Ctrl+C interrupts the build and cancels queued restarts", async (context) => {
+  const { input, signals, children, builds, controller } = await fixture(context);
+  input.write("ra");
+  await new Promise(setImmediate);
+  input.write("\x03");
+  await controller.stop();
+  assert.equal(builds.length, 3);
+  assert.deepEqual(builds[2].kills, ["SIGTERM"]);
+  assert.equal(children.length, 2);
+  assert.equal(input.isRaw, false);
+  assert.equal(signals.listenerCount("SIGTERM"), 0);
+});
+
+for (const event of ["SIGTERM", "SIGHUP", "SIGINT", "end", "close", "error"]) {
+  test(`${event} stops both services once`, async (context) => {
+    const { input, signals, children, controller } = await fixture(context, event !== "SIGTERM");
+    const source = event.startsWith("SIG") ? signals : input;
+    source.emit(event);
+    source.emit(event);
+    await new Promise(setImmediate);
+    for (const child of children) assert.deepEqual(child.kills, ["SIGTERM"]);
+    await controller.stop();
+    assert.equal(input.isRaw, false);
+    assert.equal(signals.exitCode, 0);
   });
-  state.input.write("r");
-  await state.controller.idle();
-  assert.equal(state.children.length, 1);
-  await state.controller.stop();
-  assert.equal(state.signals.exitCode, 1);
-  assert.match(state.output.at(-1), /退出失败/);
+}
+
+test("build failure preserves the process and crash recovery works", async (context) => {
+  const { input, signals, children, builds, controller, output } = await fixture(context);
+  input.write("r");
+  await new Promise(setImmediate);
+  builds[2].emit("close", 1);
+  await controller.idle();
+  assert.deepEqual(children[0].kills, []);
+  assert.match(output.at(-1), /按 r 重试/);
+  children[1].emit("close", 1);
+  await new Promise(setImmediate);
+  assert.equal(signals.exitCode, 1);
+  assert.match(output.at(-1), /按 a 重试/);
+  input.write("a");
+  await new Promise(setImmediate);
+  builds[3].emit("close", 0);
+  await controller.idle();
+  assert.equal(children[2].command, children[1].command);
+  assert.equal(signals.exitCode, 0);
 });
 
-test("non-TTY preserves stdin and stops only Go once on SIGTERM", async (context) => {
-  const state = fixture(context, {}, false);
-  state.input.write("rRh");
-  await state.controller.idle();
-  assert.deepEqual(state.events, ["start"]);
-  state.signals.emit("SIGTERM");
-  state.signals.emit("SIGTERM");
-  await state.controller.stop();
-  assert.deepEqual(state.events, ["start", "stop"]);
+test("shutdown still stops both services if the TTY can no longer be restored", async (context) => {
+  const { input, children, controller } = await fixture(context);
+  input.setRawMode = () => {
+    throw new Error("disconnected");
+  };
+  const socket = children[0].options.env.XIAOWEI_AGENT_SOCKET;
+  input.emit("close");
+  await controller.stop();
+  assert.ok(!existsSync(dirname(socket)));
+  for (const child of children) assert.deepEqual(child.kills, ["SIGTERM"]);
 });
 
-test("Ctrl+C stops only Go and repeated stop does not run cleanup twice", async (context) => {
-  const state = fixture(context);
-  state.input.write("\x03");
-  await state.controller.stop();
-  await state.controller.stop();
-  assert.deepEqual(state.events, ["start", "stop"]);
-  assert.equal(state.input.isRaw, false);
-  assert.equal(state.signals.exitCode, 0);
-});
-
-test("failed Go startup reports failure and r retries", async (context) => {
-  const state = fixture(context);
-  state.children[0].finish(1);
-  assert.equal(state.signals.exitCode, 1);
-  assert.match(state.output.at(-1), /按 r 重试/);
-  state.input.write("r");
-  await state.controller.idle();
-  assert.equal(state.children.length, 2);
-  assert.equal(state.signals.exitCode, 0);
+test("a failed non-interactive launch stops the other service", async (context) => {
+  const { signals, children, controller } = await fixture(context, false);
+  children[1].emit("error", new Error("ENOENT"));
+  children[1].emit("close", -1);
+  await new Promise(setImmediate);
+  assert.deepEqual(children[0].kills, ["SIGTERM"]);
+  assert.equal(signals.exitCode, 1);
+  await controller.stop();
 });
