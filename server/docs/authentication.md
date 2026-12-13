@@ -41,7 +41,7 @@ device_id 由客户端首次使用生成并保存在共享数据目录，同一�
 
 access token 默认有效期 2 小时；refresh token 默认 30 天，每次成功刷新后重新计时。刷新只签发新的 access token，refresh token 的值保持不变，其有效期延长至本次刷新时间之后的配置时长。相同 refresh token 在有效期内可以重复使用；旧 access token 保留到自己的有效期结束。退出立即撤销当前会话的所有凭据，不影响其他设备。服务器重启后未过期、未撤销的会话仍可使用。
 
-有效期可通过 `auth.access_token_ttl`／`auth.refresh_token_ttl` 配置，对应 env 为 `XIAOWEI_AUTH_ACCESS_TOKEN_TTL`／`XIAOWEI_AUTH_REFRESH_TOKEN_TTL`；必须为正时长且 refresh 长于 access。配置来源优先级见 [配置加载](persistence.md#配置加载)。
+有效期可通过 `auth.access_token_ttl`／`auth.refresh_token_ttl` 配置，对应 env 为 `XIAOWEI_AUTH__ACCESS_TOKEN_TTL`／`XIAOWEI_AUTH__REFRESH_TOKEN_TTL`；必须为正时长且 refresh 长于 access。配置来源优先级见 [配置加载](persistence.md#配置加载)。
 
 同用户同设备登录按设备行锁串行执行，设备名称更新、旧会话撤销和新会话写入同事务提交；失败回滚后保留旧会话，其他设备和账号不受影响。设备 ID 只用于关联，不是认证凭据；退出保留设备记录。
 
@@ -80,11 +80,11 @@ access token 默认有效期 2 小时；refresh token 默认 30 天，每次成�
 在 `server/config/.env` 或服务进程环境中同时设置以下变量，将示例邮箱和密码替换为自己的值：
 
 ```dotenv
-XIAOWEI_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-XIAOWEI_BOOTSTRAP_ADMIN_PASSWORD='your-password'
+XIAOWEI_BOOTSTRAP_ADMIN__EMAIL=admin@example.com
+XIAOWEI_BOOTSTRAP_ADMIN__PASSWORD='your-password'
 ```
 
-之后通过 `just server` 启动；已运行的开发实例可按 `r` 重启 Go。服务在数据库迁移完成后、监听 HTTP 前初始化管理员。两项均缺失或为空时不执行初始化；只填写一项会报配置错误。进程环境覆盖 YAML 同目录的 `.env`，初始化凭据不支持写入 YAML。
+之后通过 `just server` 启动；已运行的开发实例可按 `r` 重启 Go。服务在数据库迁移完成后、监听 HTTP 前初始化管理员。两项均缺失或为空时不执行初始化；只填写一项会报配置错误。也可在 YAML 中配置 `bootstrap_admin.email` 和 `bootstrap_admin.password`，遵循[配置加载优先级](persistence.md#配置加载)。
 
 首次初始化将邮箱去除首尾空白并转小写；密码要求 6–32 个可打印 ASCII 字符，允许空格和符号，不支持中文，不强制字符组合，也不修改首尾空白。密码以带独立随机盐的 Argon2id 哈希保存。邮箱或密码格式无效时启动失败；邮箱已属于其他账号时启动失败，不覆盖密码或自动提升账号权限。
 

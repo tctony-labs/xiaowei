@@ -4,7 +4,7 @@
 
 ## 接口总览
 
-业务接口使用统一的 POST 短路由，由 [共享 API 注册](../internal/httpapi/api.go) 派生；[HTTP handler](../internal/httpapi/handler.go) 统一解码、鉴权和编码，不按方法另写接入逻辑。`GET /api/ws` 是 [WebSocket 升级入口](websocket.md)，成功返回 HTTP 101，之后使用 WS 帧。
+一元业务接口使用统一的 POST 短路由，由 [共享 API 注册](../internal/httpapi/api.go) 派生；[HTTP handler](../internal/httpapi/handler.go) 统一解码、鉴权和编码，不按方法另写接入逻辑。`GET /api/ws` 是 [WebSocket 升级入口](websocket.md)，成功返回 HTTP 101，之后使用 WS 帧。
 
 HTTP 接入遵循以下约定：
 

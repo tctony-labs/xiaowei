@@ -15,9 +15,14 @@ deploy_project="${2:-xiaowei}"
 for name in ${!XIAOWEI_@} ${!COMPOSE_@}; do
     unset "$name"
 done
+# The first upgrade may still need to back up the previous Compose format.
+compose_options=()
+if grep -q '[$]{XIAOWEI_SERVER_IMAGE' compose.yaml; then
+    compose_options=(--env-file config/.env)
+fi
 compose() {
     docker compose --project-name "$deploy_project" --project-directory "$deploy_root" \
-        --env-file config/.env --file compose.yaml "$@"
+        "${compose_options[@]}" --file compose.yaml "$@"
 }
 
 mkdir -p backups
@@ -69,6 +74,16 @@ if ! grep -Fxq "image=$image_ref" release.txt || ! compose config --images serve
     echo "Current image, Compose configuration and release.txt must match before backup" >&2
     exit 1
 fi
+agent_id=""
+if compose config --services | grep -Fxq agent || grep -q '^agent_image=' release.txt; then
+    agent_id="$(compose ps --quiet agent)"
+    agent_ref="$(docker inspect --format '{{.Config.Image}}' "$agent_id")"
+    if ! grep -Fxq "agent_image=$agent_ref" release.txt ||
+        ! compose config --images agent | grep -Fxq "$agent_ref"; then
+        echo "Agent image, Compose configuration and release.txt must match before backup" >&2
+        exit 1
+    fi
+fi
 
 staging="$(mktemp -d "$deploy_root/backups/.backup-XXXXXX")"
 mkdir "$staging/snapshot"
@@ -77,6 +92,9 @@ cp -pR config "$staging/snapshot/config"
 {
     date -u '+time=%Y-%m-%dT%H:%M:%SZ'
     docker inspect --format 'image_id={{.Image}}' "$server_id"
+    if [ -n "$agent_id" ]; then
+        docker inspect --format 'agent_image_id={{.Image}}' "$agent_id"
+    fi
 } > "$staging/snapshot/backup.txt"
 
 stopped=true

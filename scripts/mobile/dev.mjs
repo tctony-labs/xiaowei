@@ -1,32 +1,25 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { emitKeypressEvents } from "node:readline";
+import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-
-const mobileDir = fileURLToPath(new URL("../../mobile/", import.meta.url));
-const flutterArgs = ["flutter", "--suppress-analytics"];
+import { prepareMobile } from "./prepare.mjs";
+import { config, iosProfilePath, mobile } from "./toolchain.mjs";
 
 function output(program, args, options) {
   return execFileSync(program, args, {
-    cwd: mobileDir,
+    cwd: mobile,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     ...options,
   }).trim();
 }
 
-function run(program, args) {
-  execFileSync(program, args, { cwd: mobileDir, stdio: "inherit" });
-}
-
-function flutterJson(args) {
-  return JSON.parse(output("fvm", [...flutterArgs, ...args, "--machine"]));
-}
-
-function readTarget(file) {
+function savedTarget(file) {
   try {
     return readFileSync(file, "utf8").trim();
   } catch (error) {
@@ -36,170 +29,286 @@ function readTarget(file) {
 }
 
 async function selectTarget(options) {
-  if (options.length === 0) throw new Error("没有找到可用设备，请先连接真机或创建模拟器。");
+  if (!options.length) throw new Error("没有找到可用设备，请先连接真机或创建模拟器。");
+  if (options.length === 1) return options[0];
+  if (!process.stdin.isTTY) throw new Error("请传入一个设备 ID 或模拟器名称。");
 
   for (const [index, { id, name }] of options.entries()) {
     console.error(`${index + 1}. ${name} (${id})`);
   }
-
   const prompt = createInterface({ input: process.stdin, output: process.stderr });
   try {
-    const answer = await new Promise((resolve) => {
-      prompt.once("close", () => resolve(""));
-      prompt.question("选择设备编号：", resolve);
-    });
+    const answer = await prompt.question("选择设备编号：");
     const selected = options[Number(answer.trim()) - 1];
     if (!selected) throw new Error("未选中设备。");
-    return selected.id;
+    return selected;
   } finally {
     prompt.close();
   }
 }
 
-function connectedDevices(platform) {
-  return flutterJson(["devices", "--device-timeout=5"]).filter(
-    ({ targetPlatform, isSupported }) =>
-      isSupported &&
-      (platform === "ios" ? targetPlatform === "ios" : targetPlatform.startsWith("android-")),
-  );
-}
-
-function iosSimulators() {
+function iosDevices() {
   const { devices } = JSON.parse(
     output("xcrun", ["simctl", "list", "devices", "available", "--json"]),
   );
-  return Object.entries(devices)
+  const simulators = Object.entries(devices)
     .filter(([runtime]) => runtime.includes(".iOS-"))
-    .flatMap(([runtime, simulators]) => {
+    .flatMap(([runtime, entries]) => {
       const version = runtime.split(".iOS-").at(-1).replaceAll("-", ".");
-      return simulators.map(({ udid, name }) => ({ id: udid, name: `${name} · iOS ${version}` }));
+      return entries.map(({ udid, name, state }) => ({
+        id: udid,
+        name: `${name} · iOS ${version}`,
+        alias: name,
+        ready: state === "Booted",
+      }));
+    });
+
+  const directory = mkdtempSync(join(tmpdir(), "xiaowei-ios-"));
+  try {
+    const path = join(directory, "devices.json");
+    output("xcrun", ["devicectl", "list", "devices", "--json-output", path], { timeout: 6000 });
+    const { result } = JSON.parse(readFileSync(path, "utf8"));
+    const phones = result.devices
+      .filter(
+        ({ hardwareProperties, connectionProperties }) =>
+          hardwareProperties.reality === "physical" &&
+          hardwareProperties.platform === "iOS" &&
+          connectionProperties.pairingState === "paired" &&
+          connectionProperties.tunnelState !== "unavailable",
+      )
+      .map(({ hardwareProperties, deviceProperties }) => ({
+        id: hardwareProperties.udid,
+        name: deviceProperties.name,
+        alias: deviceProperties.name,
+        physical: true,
+        ready: true,
+      }));
+    return [...phones, ...simulators];
+  } catch {
+    return simulators;
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function connectedAndroid(adb) {
+  return output(adb, ["devices", "-l"])
+    .split("\n")
+    .flatMap((line) => {
+      const match = /^(\S+)\s+device(?:\s|$)/.exec(line);
+      if (!match) return [];
+      const id = match[1];
+      const name = /\bmodel:(\S+)/.exec(line)?.[1] ?? id;
+      return [{ id, name, ready: true }];
     });
 }
 
-function androidAdb() {
-  const config = flutterJson(["config"]);
-  const defaultSdk =
-    process.platform === "darwin"
-      ? join(homedir(), "Library", "Android", "sdk")
-      : join(homedir(), "Android", "Sdk");
-  const sdk =
-    config["android-sdk"] ?? process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? defaultSdk;
-  for (const directory of [sdk, join(sdk, "sdk")]) {
-    const adb = join(directory, "platform-tools", "adb");
-    if (existsSync(adb)) return adb;
-  }
-  throw new Error(
-    `Android SDK 缺少 Platform-Tools：${sdk}。请通过 Android Studio 的 SDK Manager 安装。`,
-  );
-}
-
-function androidEmulators(adb) {
-  const emulator = join(dirname(adb), "..", "emulator", "emulator");
-  if (!existsSync(emulator)) return [];
-  return output(emulator, ["-list-avds"])
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((id) => ({ id, name: `Android 模拟器 ${id}` }));
-}
-
 function runningAvd(adb, name) {
-  const devices = output(adb, ["devices"]).split("\n");
-  for (const line of devices) {
-    const serial = /^(emulator-\d+)\s+device\s*$/.exec(line)?.[1];
-    if (!serial) continue;
-
+  for (const { id } of connectedAndroid(adb)) {
+    if (!id.startsWith("emulator-")) continue;
     try {
-      const avdName = output(adb, ["-s", serial, "emu", "avd", "name"], { timeout: 3000 }).split(
-        /\r?\n/,
-        1,
-      )[0];
-      if (avdName === name) return serial;
+      const response = output(adb, ["-s", id, "emu", "avd", "name"], { timeout: 3000 });
+      const [title] = response.split(/\r?\n/);
+      if (title === name) return id;
     } catch {
-      // A running emulator can disappear between discovery and reading its AVD name.
+      // A device can disconnect between discovery and reading its name.
     }
   }
 }
 
-async function startAndroidEmulator(adb, name) {
-  if (!runningAvd(adb, name)) run("fvm", [...flutterArgs, "emulators", "--launch", name]);
+async function bootAndroid(tools, name) {
+  let launchError;
+  if (!runningAvd(tools.adb, name)) {
+    const child = spawn(tools.emulator, ["-avd", name], {
+      detached: true,
+      env: tools.env,
+      stdio: "ignore",
+    });
+    child.once("error", (error) => {
+      launchError = error;
+    });
+    child.unref();
+  }
 
   const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
-    const serial = runningAvd(adb, name);
-    if (
-      serial &&
-      output(adb, ["-s", serial, "shell", "getprop", "sys.boot_completed"], { timeout: 5000 }) ===
-        "1"
-    ) {
-      return serial;
+    if (launchError) throw launchError;
+    const id = runningAvd(tools.adb, name);
+    if (id && output(tools.adb, ["-s", id, "shell", "getprop", "sys.boot_completed"]) === "1") {
+      return id;
     }
     await delay(1000);
   }
   throw new Error(`Android 模拟器 ${name} 未在两分钟内启动完成。`);
 }
 
-async function main([platform, argument = "", ...extra]) {
-  if (!["ios", "android"].includes(platform) || extra.length > 0) {
-    throw new Error("用法：just ios [设备 ID | -s] 或 just android [设备 ID、AVD 名称或 -s]");
+async function runIosDevice(run, nsh, device) {
+  const signingFile = join(mobile, ".ios-signing.json");
+  const local = existsSync(signingFile) ? JSON.parse(readFileSync(signingFile, "utf8")) : {};
+  const sign = process.env.XIAOWEI_IOS_SIGN ?? local.sign;
+  const profile = process.env.XIAOWEI_IOS_PROFILE ?? local.profile;
+  if (!sign || !profile) {
+    throw new Error("iOS 真机需在 mobile/.ios-signing.json 配置 sign 和 profile。");
   }
-
-  const input = argument.trim();
-  if (argument && (!input || /[\r\n]/.test(argument))) {
-    throw new Error("设备 ID 必须为非空单行文本。");
+  const directory = mkdtempSync(join(tmpdir(), "xiaowei-ipa-"));
+  try {
+    await run(nsh, [
+      "package",
+      ".",
+      "--target",
+      "ios",
+      "--sign",
+      sign,
+      "--profile",
+      iosProfilePath(profile),
+      "-o",
+      directory,
+    ]);
+    const ipa = readdirSync(directory).find((name) => name.endsWith(".ipa"));
+    if (!ipa) throw new Error("iOS 构建缺少 IPA 产物。");
+    await run("ditto", ["-x", "-k", join(directory, ipa), directory]);
+    const payload = join(directory, "Payload");
+    const bundle = readdirSync(payload).find((name) => name.endsWith(".app"));
+    if (!bundle) throw new Error("iOS 安装包缺少 App。");
+    const app = join(payload, bundle);
+    await run("xcrun", ["devicectl", "device", "install", "app", "--device", device, app]);
+    await run("xcrun", [
+      "devicectl",
+      "device",
+      "process",
+      "launch",
+      "--terminate-existing",
+      "--device",
+      device,
+      config.id,
+    ]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
-
-  const reselect = input === "-s";
-  const targetFile = join(mobileDir, `.${platform}-device-id`);
-  let target = reselect ? "" : input || readTarget(targetFile);
-  if (!target && !process.stdin.isTTY) {
-    const reason = reselect
-      ? "重新选择设备需要交互终端"
-      : `没有保存 ${platform} 设备 ID，当前终端无法交互`;
-    throw new Error(`${reason}。请运行 just ${platform} <设备 ID>。`);
-  }
-  if (input && !reselect) writeFileSync(targetFile, `${target}\n`);
-
-  run("fvm", ["install", "--skip-pub-get"]);
-  const adb = platform === "android" ? androidAdb() : null;
-  const connected = connectedDevices(platform);
-  const matchesTarget = ({ id }) =>
-    platform === "ios" ? id.toLowerCase() === target.toLowerCase() : id === target;
-  let device = connected.find(matchesTarget)?.id;
-
-  if (!device) {
-    const simulators = platform === "ios" ? iosSimulators() : androidEmulators(adb);
-
-    if (!target) {
-      const options = new Map([...connected, ...simulators].map((item) => [item.id, item]));
-      target = await selectTarget([...options.values()]);
-      writeFileSync(targetFile, `${target}\n`);
-      device = connected.find(matchesTarget)?.id;
-    }
-
-    const simulator = simulators.find(matchesTarget);
-    if (!device && simulator) {
-      if (platform === "ios") {
-        run("xcrun", ["simctl", "bootstatus", simulator.id, "-b"]);
-        run("open", ["-a", "Simulator"]);
-        device = simulator.id;
-      } else {
-        device = await startAndroidEmulator(adb, simulator.id);
-      }
-    }
-  }
-
-  if (!device) {
-    throw new Error(
-      `未找到 ${platform} 设备 ${target}。请连接设备，或运行 just ${platform} -s 重新选择。`,
-    );
-  }
-
-  run("fvm", [...flutterArgs, "run", "-d", device]);
 }
 
-try {
-  await main(process.argv.slice(2));
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = error.status || 1;
+export async function runMobileDevelopment(
+  launch,
+  { input = process.stdin, signals = process, print = console.log, spawnProcess = spawn } = {},
+) {
+  const wasRaw = input.isRaw;
+  const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const terminalEvents = ["end", "close", "error"];
+  let child;
+  let stopping = false;
+  let restarting = false;
+  let wake;
+
+  async function run(program, args, options) {
+    child = spawnProcess(program, args, {
+      cwd: mobile,
+      stdio: ["ignore", "inherit", "inherit"],
+      ...options,
+    });
+    try {
+      const [code, signal] = await once(child, "close");
+      if (code !== 0 || stopping || restarting) {
+        throw new Error(`${program} 已退出（${signal ?? code}）`);
+      }
+    } finally {
+      child = undefined;
+    }
+  }
+
+  function stop() {
+    if (stopping) return;
+    stopping = true;
+    child?.kill("SIGINT");
+    wake?.();
+  }
+
+  function onKey(text, key) {
+    if (key?.ctrl && key.name === "c") return stop();
+    if (text !== "r" || key?.meta || key?.ctrl || stopping || restarting) return;
+    restarting = true;
+    child?.kill("SIGINT");
+    wake?.();
+  }
+
+  for (const signal of stopSignals) signals.on(signal, stop);
+  if (input.isTTY) {
+    for (const event of terminalEvents) input.on(event, stop);
+    emitKeypressEvents(input);
+    input.setRawMode(true);
+    input.on("keypress", onKey);
+    input.resume();
+    print("按 r 重新编译并启动，按 Ctrl+C 退出。");
+  }
+  try {
+    while (!stopping) {
+      restarting = false;
+      try {
+        await launch(run);
+      } catch (error) {
+        if (stopping || restarting) continue;
+        if (!input.isTTY) throw error;
+        print(`${error.message}，按 r 重试。`);
+      }
+      if (!input.isTTY || stopping) break;
+      // A signed iOS installation finishes before the next keypress.
+      if (!restarting) {
+        await new Promise((resolve) => {
+          wake = resolve;
+        });
+        wake = undefined;
+      }
+    }
+  } finally {
+    for (const signal of stopSignals) signals.off(signal, stop);
+    if (input.isTTY) {
+      for (const event of terminalEvents) input.off(event, stop);
+      input.off("keypress", onKey);
+      input.pause();
+      if (!input.destroyed) input.setRawMode(Boolean(wasRaw));
+    }
+  }
+}
+
+async function main([platform, argument = "", ...extra]) {
+  if (!["ios", "android"].includes(platform) || extra.length) {
+    throw new Error("用法：just ios [设备 ID | -s] 或 just android [设备 ID、AVD 名称或 -s]");
+  }
+  const { nsh, tools } = prepareMobile(platform);
+  const reselect = argument === "-s";
+  const file = join(mobile, `.${platform}-device-id`);
+  const target = reselect ? "" : argument.trim() || savedTarget(file);
+  const options = tools ? connectedAndroid(tools.adb) : iosDevices();
+  if (tools && existsSync(tools.emulator)) {
+    const names = output(tools.emulator, ["-list-avds"]).split(/\r?\n/).filter(Boolean);
+    options.push(
+      ...names
+        .filter((name) => !runningAvd(tools.adb, name) || target === name)
+        .map((name) => ({ id: name, name: `Android 模拟器 ${name}`, avd: true })),
+    );
+  }
+  const available = options.filter(({ ready }) => ready);
+  const choice = target
+    ? options.find(({ id, alias }) => id.toLowerCase() === target.toLowerCase() || alias === target)
+    : await selectTarget(!reselect && available.length === 1 ? available : options);
+  if (!choice) throw new Error(`未找到设备 ${target}。请运行 just ${platform} -s 重新选择。`);
+
+  const device = choice.avd ? await bootAndroid(tools, choice.id) : choice.id;
+  writeFileSync(file, `${choice.id}\n`);
+  await runMobileDevelopment(async (run) => {
+    if (choice.physical) return runIosDevice(run, nsh, device);
+    if (tools) {
+      output(tools.adb, ["-s", device, "reverse", "tcp:10001", "tcp:10001"], { env: tools.env });
+      console.log(`Android ${device} 已转发本地服务器端口 10001`);
+    }
+    await run(nsh, ["run", ".", "--target", platform, "--device", device], { env: tools?.env });
+  });
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  try {
+    await main(process.argv.slice(2));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = error.status || 1;
+  }
 }

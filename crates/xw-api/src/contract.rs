@@ -23,6 +23,14 @@ pub struct Method {
 
 impl Method {
     pub fn resolve(full_name: &str) -> Result<Self> {
+        Self::resolve_kind(full_name, false)
+    }
+
+    pub(crate) fn resolve_stream(full_name: &str) -> Result<Self> {
+        Self::resolve_kind(full_name, true)
+    }
+
+    fn resolve_kind(full_name: &str, streaming: bool) -> Result<Self> {
         let (service, method) = full_name
             .rsplit_once('.')
             .ok_or_else(|| Error::invalid("无效的服务器接口"))?;
@@ -33,8 +41,8 @@ impl Method {
             .get_service_by_name(service)
             .and_then(|service| service.methods().find(|value| value.name() == method))
             .ok_or_else(|| Error::invalid("未知的服务器接口"))?;
-        if descriptor.is_client_streaming() || descriptor.is_server_streaming() {
-            return Err(Error::invalid("此服务器接口不是 unary 方法"));
+        if descriptor.is_client_streaming() || descriptor.is_server_streaming() != streaming {
+            return Err(Error::invalid("服务器接口调用类型不匹配"));
         }
         let extension = pool()
             .get_extension_by_name("xiaowei.server.api")

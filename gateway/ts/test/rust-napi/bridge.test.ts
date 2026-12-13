@@ -17,6 +17,7 @@ import { decodeInvokeFrame, encodeInvokeFrame } from "../../src/core/invoke-fram
 import { GatewayFailure } from "../../src/core/protocol.js";
 import { GatewayHost } from "../../src/core/registry.js";
 import { attachRustNapi, type RustNapiEndpoint } from "../../src/main/rust-napi.js";
+import { checkEventProtocol, checkProtocol } from "../fixtures/protocol.js";
 
 interface FixtureEndpoint extends RustNapiEndpoint {
   fixtureInvoke(route: string, bytes: Buffer): Promise<Buffer | string>;
@@ -699,5 +700,20 @@ test("service options cross napi in both directions without changing business by
   } finally {
     local.close();
     await attached.close();
+  }
+});
+
+test("Gateway v1 messages preserve Rust napi calls and events", { timeout: 10000 }, async () => {
+  const host = new GatewayHost();
+  const native = business.createGatewayFixture();
+  const handle = await attachRustNapi(host, "compat", native);
+  const client = host.client({ caller: "test", trusted: true });
+  try {
+    await checkProtocol(client, handle.manifest);
+    await checkEventProtocol(client, async (bytes) => {
+      read(await native.fixturePublish(Buffer.from(bytes)));
+    });
+  } finally {
+    await handle.close();
   }
 });

@@ -109,12 +109,22 @@ pub fn validate_name(name: &str) -> Result<(), GatewayError> {
 
 /// Created by the host, never decoded from a business payload. Clients retain this
 /// context across nested calls. Loading arbitrary code is not a sandbox boundary.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CallContext(Arc<Permissions>);
 
-#[derive(Debug, Clone)]
+impl std::fmt::Debug for CallContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallContext")
+            .field("caller", &self.caller())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone)]
 struct Permissions {
     caller: String,
+    references: HashSet<String>,
+    reference: Vec<u8>,
     #[cfg(feature = "napi")]
     transport_token: Option<String>,
     trusted: bool,
@@ -126,6 +136,8 @@ impl CallContext {
     pub fn trusted(caller: impl Into<String>) -> Self {
         Self(Arc::new(Permissions {
             caller: caller.into(),
+            references: HashSet::new(),
+            reference: vec![],
             #[cfg(feature = "napi")]
             transport_token: None,
             trusted: true,
@@ -141,12 +153,56 @@ impl CallContext {
     ) -> Self {
         Self(Arc::new(Permissions {
             caller: caller.into(),
+            references: HashSet::new(),
+            reference: vec![],
             #[cfg(feature = "napi")]
             transport_token: None,
             trusted: false,
             invoke: invoke.into_iter().collect(),
             subscribe: subscribe.into_iter().collect(),
         }))
+    }
+
+    /// Opt in to receiving opaque UDS references on one route. Grants no permissions.
+    pub fn accept_reference(mut self, route: &str) -> Self {
+        Arc::make_mut(&mut self.0).references.insert(route.into());
+        self
+    }
+
+    /// Associate an opaque host reference with outbound calls.
+    pub fn with_reference(mut self, reference: Vec<u8>) -> Self {
+        Arc::make_mut(&mut self.0).reference = reference;
+        self
+    }
+
+    pub fn reference(&self) -> &[u8] {
+        &self.0.reference
+    }
+
+    #[cfg(any(feature = "nsh", all(unix, feature = "uds")))]
+    pub(crate) fn check_reference(reference: &[u8]) -> Result<(), GatewayError> {
+        if reference.len() > 64 << 10 {
+            return Err(GatewayError::new(
+                ErrorCode::ResourceExhausted,
+                "context reference too large",
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(any(feature = "nsh", all(unix, feature = "uds")))]
+    pub(crate) fn inbound(&self, route: &str, reference: Vec<u8>) -> Result<Self, GatewayError> {
+        if reference.is_empty() {
+            return Ok(self.clone());
+        }
+        if !self.0.references.contains(route) {
+            return Err(GatewayError::new(
+                ErrorCode::Unauthorized,
+                "unknown context",
+            ));
+        }
+        Self::check_reference(&reference)?;
+        Ok(self.clone().with_reference(reference))
     }
 
     pub fn caller(&self) -> &str {

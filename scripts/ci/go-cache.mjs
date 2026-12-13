@@ -32,13 +32,14 @@ if (mode === "version") {
     return existsSync(absolute) && lstatSync(absolute).isFile();
   });
   const modules = files.filter((path) =>
-    /^(server|contracts\/out\/proto-server-go)\/go\.(mod|sum)$/.test(path),
+    /^(server|gateway\/go|contracts\/out\/proto-(?:server|gateway)-go)\/go\.(mod|sum)$/.test(path),
   );
   const builds = files.filter(
     (path) =>
       modules.includes(path) ||
+      /^gateway\/go\/.*\.go$/.test(path) ||
       /^server\/.*\.(go|sql)$/.test(path) ||
-      /^contracts\/out\/proto-server-go\/.*\.go$/.test(path) ||
+      /^contracts\/out\/proto-(?:server|gateway)-go\/.*\.go$/.test(path) ||
       [
         ".github/workflows/test.yml",
         ".github/workflows/macos-release.yml",

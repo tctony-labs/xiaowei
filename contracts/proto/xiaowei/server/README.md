@@ -6,6 +6,8 @@
 
 对外 unary 方法默认要求 access session，提供认证 HTTP 和认证 WS。仅允许未登录调用的方法在 [common.proto](common.proto) 的 MethodOptions 扩展中声明 `(xiaowei.server.api).no_login = true`，此类方法仅提供 HTTP；该标记不免除密码、刷新凭据或业务参数校验。
 
+服务端响应流只通过已认证的 WebSocket 提供，不能声明 `no_login`，也没有 HTTP 路径。每条流消息遵循下方的响应约定。
+
 方法、Request、Response 和访问策略元信息只在 proto 维护。网络短标识、统一 POST 路径、网站契约复用与传输选择规则见 [xwapi](../../../../docs/xwapi.md#方法与登录要求)；新增方法须显式注册业务 handler，不因存在 descriptor 而自动发布。
 
 ## 响应约定
@@ -36,6 +38,7 @@ Proto 不支持消息继承或泛型。各业务 response 分别声明 `code = 1
 | `0` | 业务成功，对应公共 `ERROR_CODE_SUCCESS`；业务错误枚举的零值 `UNSPECIFIED` 不作为失败码发送。 |
 | `10000–10099` | 公共错误 `ErrorCode`。 |
 | `10100–10199` | 认证业务 `AuthErrorCode`。 |
+| `10200–10299` | 对话业务 `AssistantErrorCode`。 |
 
 后续业务按 100 个数值分配独立区间，并在此表登记；除零值外，不同枚举之间不得重复使用数值。已发布错误码不得改义或复用。认证的邮箱或密码错误为 `AUTH_ERROR_CODE_INVALID_CREDENTIALS = 10100`，不区分邮箱不存在与密码错误。
 

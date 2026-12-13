@@ -171,6 +171,8 @@ HTTP／WebSocket 接入层负责协议适配，账号规则在 `server/internal/
 
 ## Current work
 
+[Super Agent](2026-11-30-super-agent.md#current-work) 跟踪无工具对话方案的评审和后续联调。本事项承接可复用的认证、HTTP／WS、数据库迁移与单机交付能力。助手需要扩展通用能力时，在这里记录受影响的边界和回归证据，保留现有邮箱版本顺序。
+
 切片 06（WebSocket 接口接入）与 06B（统一服务端 API）的原交付已完成代码、文档、自动回归及本地客户端验收。06B 的后续调整也已完成：`common.proto` 使用 `api.no_login` 布尔选项，未声明时默认要求登录；未指定 transport 时优先使用当前会话可调用该方法的 WS，不可用时在发送前选择 HTTP，已发出的 WS 请求不经 HTTP 重放。2026-10-25 按用户重新确认的边界收敛服务端协议实现及其自动回归已完成；客户端迁移清理与契约重组于 2026-10-26 完成 Hermes 现场恢复及切服验收，验证结果与旧服务端的兼容限制见 Outcome 和原迁移方案。
 
 [xwapi](../../../docs/xwapi.md)、[HTTP](../../../server/docs/http.md) 与 [WebSocket](../../../server/docs/websocket.md) 说明已按 proto 和统一约定收敛，分别承载寻址／客户端边界、HTTP 接入及 WS 生命周期；不再重复维护 API 清单。根 AGENTS 已增加修改客户端与服务器接口前阅读 xwapi 文档的入口。
@@ -180,6 +182,12 @@ HTTP／WebSocket 接入层负责协议适配，账号规则在 `server/internal/
 切片 06C（按服务器保留登录态与切换）和 06D（连接鉴权与恢复边界）已完成实际接入、自动回归和现场验收，结果见 Outcome。对应实施 Plan 已删除，不为尚未开始的后续切片预建占位 Plan。本事项因仍有邮箱注册、找回密码及微信等未实施范围而保留 active；密码重置后的全设备断连验收仍属后续范围。
 
 ## Outcome
+
+2026-12-13 [Super Agent S6](2026-11-30-super-agent.md#outcome) 将[部署交付](../../../server/docs/deployment.md)扩展为两个镜像。Go 保留账号、认证连接、模型配置与数据库边界。仅更新 Agent 时无需停止 Go 或恢复数据库。
+
+2026-12-13 [Super Agent S5a.1](2026-11-30-super-agent.md#outcome) 已将 Rust Agent 接入 [本地开发入口](../../../server/README.md#本地开发)，共享 PostgreSQL 的管理方式不变。
+
+2026-12-13 [Super Agent S5a](2026-11-30-super-agent.md#outcome) 复用既有账号、认证连接和 WS 响应流。共享 API 注册新增仅限认证 WS 的服务端流类型，一元方法维持原 HTTP／WS 规则。未启用 Agent 时登录、健康检查和网络导出保持原样。真实 PostgreSQL 下的认证、HTTP 与 WebSocket 回归通过。
 
 2026-10-25 服务端边界清理完成。用户确认 xwapi 仅是客户端访问层，服务端只实现对应接口及 HTTP／WebSocket 规范。Go 协议实现移入 `server/internal/httpapi/ws/`，删除独立的 `internal/xwapi/` 包、允许客户端导出的开关、客户端接口表、反向 Invoke／Stream／Subscribe 及专用流消费和测试分支。通知只向当前认证连接交付并等待确认；服务端接口、响应流、订阅、取消、并发与退出清理保留。旧帧版本 1、控制／契约版本 3／1、短接口地址和服务端 manifest 保持兼容；新增实际握手测试确认客户端声明方法或事件都会被拒绝。
 

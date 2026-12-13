@@ -53,16 +53,8 @@ export async function generateSwift(target, output) {
   );
 }
 
-export async function buildTargets(target, deploymentTarget, configuration = "Debug") {
-  if (!/^\d+\.\d+$/.test(deploymentTarget)) {
-    throw new Error("Expected an iOS deployment version such as 17.0");
-  }
-  if (!["Debug", "Release"].includes(configuration)) {
-    throw new Error("Configuration must be Debug or Release");
-  }
-  const profile = configuration.toLowerCase();
-  // Cargo's incremental objects can retain a prior deployment version. Keep the
-  // library check (15.0) and App builds (17.0) in distinct target directories.
+export async function buildTargets(target, deploymentTarget) {
+  // Keep incremental objects separate for each deployment version.
   const cargoTarget = join(target, "mobile-ios-cargo", deploymentTarget);
   const results = [];
   for (const [sdk, suffix, rustTarget] of [
@@ -86,13 +78,12 @@ export async function buildTargets(target, deploymentTarget, configuration = "De
       "--target-dir",
       cargoTarget,
     ];
-    if (configuration === "Release") arguments_.push("--release");
     await run("cargo", arguments_, { env });
     results.push({
       sdkPath,
       rustTarget,
       swiftTarget: `arm64-apple-ios${deploymentTarget}${suffix}`,
-      library: join(cargoTarget, rustTarget, profile, "libxiaowei_mobile_ffi.a"),
+      library: join(cargoTarget, rustTarget, "debug", "libxiaowei_mobile_ffi.a"),
       env,
     });
   }

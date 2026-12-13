@@ -1,65 +1,89 @@
 # XiaoWei Mobile
 
-小微的 iOS／Android Flutter 客户端。`lib/main.dart` 是共享入口，`lib/app.dart` 定义共享界面，`ios/` 和 `android/` 分别承载两端的构建与平台接入。
+小微的 iOS／Android 客户端。两端共用 Native Shell（NSH）TSX 界面，经 Rust 模块复用账号、HTTPS 和认证 WebSocket。使用小微账号的邮箱和密码登录，服务器为 `https://xiaowei.tctony.com`。账号页显示连接状态，支持重试和退出。
 
-双平台应用标识均为 `com.tctony.xiaowei`，迁移期间可与现有 [SwiftUI App](../ios/README.md) 共存。
+iOS 登录或恢复成功后直接进入对话。没有消息时，页面中间显示「我能帮你做什么」。点左上角的菜单按钮展开账号侧栏，邮箱下方显示连接状态圆点和服务器地址。绿点表示已连接，断开时可点「重试连接」。点侧栏外的遮罩返回对话，草稿会保留。点侧栏底部的「退出登录」返回登录页。发送后逐步显示回答，停止后保留已收到的文字。连接恢复后重新加载服务端会话。Android 登录后仍进入账号页。
 
-## 登录和连接
+iOS 使用 Keychain，Android 使用 Keystore 支撑的加密存储。首次启动创建设备标识，成功登录后保存会话以供下次启动恢复。App 在后台暂停连接，回到前台恢复。
 
-使用小微账号的邮箱和密码登录。账号页显示当前邮箱及认证 WebSocket 的状态，并提供重试与退出登录。App 在后台暂停连接，回到前台后恢复。会话凭据由 iOS Keychain 或 Android Keystore 支撑的加密存储保管，用于下次启动恢复；App 不保存密码。
+移动端界面源码位于 `mobile/src/`，入口为 `mobile/App.tsx`；通用 UI 及展示逻辑放在 `mobile/src/ui/` 下，按功能组织。桌面账号界面通过 `@xiaowei/mobile/ui/account` 共用其中的纯 TypeScript 函数。NSH 专属 Rust 适配层位于 `mobile/rust/`（包名 `xiaowei-mobile-nsh`）。
 
-Flutter 通过 [Dart／Rust 绑定](../crates/xiaowei-mobile/ffi/README.md#flutter-绑定) 调用已有移动网络和会话模块，沿用当前单服务器 `https://xiaowei.tctony.com`。
+## 应用内通信
 
-## 开发与构建
+[TS 入口](src/gateway.ts)和 [Rust 入口](rust/src/lib.rs)共用一个进程内 Gateway。NSH 只绑定 `GatewayEndpoint` 的 `open`、`send`、`receive` 和 `close`。新增业务方法时，在[移动契约](../contracts/proto/xiaowei/mobile/)声明，新增 service 时也将全名加入 [mobile/rust 的绑定配置](../gateway/rust/business_binding_config.rs)。执行 `just gen` 后，在服务提供方注册 handler，在调用方使用生成类型和 Gateway client。无需为业务方法添加 NSH 宏。
 
-使用 `.fvmrc` 固定的 Flutter 3.50.1（Dart 3.14.0）。在 `mobile/` 下执行：
+- TS 调用 Rust 的 `Account`。移动端使用单服务器，前后台切换分别调用 `Activate` 和 `Pause`。[Rust 账号模块](rust/src/account.rs)为登录补齐本机设备 ID，将请求转换成 `xiaowei.server.LoginRequest` 交给 `xiaowei-mobile`。会话令牌留在 Rust 侧。
+- iOS 对话页通过 `Chat` 观察、发送和停止。[Rust 适配层](rust/src/chat.rs) 复用登录后的认证 WebSocket 访问 [Assistant 服务](../server/agent/README.md#登录后的对话)，把快照和逐项增量转换为完整轮次。取消观察仅停止接收更新，只有显式停止才中断回答。模型配置和密钥留在 Go 服务端。
+- [Rust 观察器](rust/src/gateway.rs)从共享客户端订阅连接状态，反向调用 TS 的 `ConnectionObserver.Changed`，等 TS 确认后再取下一条。界面销毁时关闭端点并停止订阅。
 
-```sh
-fvm install
-fvm flutter pub get
-fvm flutter analyze
+## 准备
+
+安装仓库使用的 Node.js、pnpm、just 和 rustup 后，在仓库根运行 `just ios` 或 `just android`。两个入口都会执行 `just prepare`，按需安装当前平台的 Rust 编译目标和 NSH 原生宿主。再次运行时复用已安装的工具。
+
+NSH 版本由 [nsh.json](nsh.json) 指定。脚本优先使用 `XIAOWEI_NSH_BIN` 指定的可执行文件，然后查找工作区缓存和 PATH。没有匹配版本时，从 [GitHub Releases](https://github.com/longbridge/nsh/releases) 下载 CLI，校验 SHA-256 后安装到 `target/mobile-tools/`。显式指定的路径或版本有误时，修正或取消该变量后再运行。
+
+- iOS 需要 Xcode 与 iOS SDK，最低系统为 iOS 17。真机需启用开发者模式，并使用覆盖应用 ID `com.tctony.xiaowei` 和目标设备的开发描述文件。
+- Android 需要 JDK，最低系统为 Android 8（API 26）。脚本从 `ANDROID_HOME`、`ANDROID_SDK_ROOT` 或系统默认目录查找 SDK。缺少 Platform Tools、SDK Platform 36、Build Tools 或 NDK 时，脚本调用 Android SDK Command-line Tools 的 `sdkmanager` 补装，按提示确认许可。真机需启用 USB 调试，模拟器需提前创建 AVD。
+
+iOS 真机签名在本地 `mobile/.ios-signing.json` 设置，文件由 Git 忽略：
+
+```json
+{
+  "sign": "Apple Development: <身份名称>",
+  "profile": "/absolute/path/to/Development.mobileprovision"
+}
 ```
 
-iOS 需要 Xcode 和 iOS SDK；运行模拟器还需安装对应系统。最低支持 iOS 17。真机签名在本机的 `ios/Flutter/Local.xcconfig` 设置 `DEVELOPMENT_TEAM`，不提交个人签名信息。
+也可通过 `XIAOWEI_IOS_SIGN` 和 `XIAOWEI_IOS_PROFILE` 指定。真机安装和启动时需保持设备解锁。
 
-Android 使用项目的 Gradle Wrapper，需要 JDK 17 或更高版本、Android SDK API 35 和 36、Build Tools 36.0.0、NDK 28.2.13676358 和 CMake 3.22.1，最低支持 API 24。macOS 上可用 Android Studio 把 SDK 安装到用户共享目录 `~/Library/Android/sdk`。可用 `fvm flutter doctor -v` 检查工具链，首次安装时按 `fvm flutter doctor --android-licenses` 的提示确认 SDK 许可证。
+## 运行
 
-构建会调用仓库锁定的 Rust 工具链。按目标平台安装 Rust targets：
-
-```sh
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-```
-
-Intel Mac 的 iOS 模拟器使用 `x86_64-apple-ios`。普通构建直接使用仓库中的 Dart 与 Rust 绑定。
-
-### 日常运行
-
-在仓库根目录运行：
+在仓库根运行：
 
 | iOS | Android | 行为 |
 | --- | --- | --- |
-| `just ios <uuid>` | `just android <设备 ID 或 AVD 名称>` | 保存指定设备并运行 |
-| `just ios` | `just android` | 运行上次保存的设备。首次运行时从列表中选择 |
-| `just ios -s` | `just android -s` | 打开设备列表，保存重新选中的设备并运行 |
+| `just ios` | `just android` | 启动上次选定的设备；首次运行可从设备列表选择 |
+| `just ios -s` | `just android -s` | 改选设备并启动 |
+| `just ios <设备 ID>` | `just android <设备 ID 或 AVD 名称>` | 指定设备并保存选择 |
 
-设备选择分别保存在本机的 `mobile/.ios-device-id` 和 `mobile/.android-device-id`。选择列表需要交互终端。Android 可以用 AVD 名称启动模拟器，也可以用 `emulator-5554` 这样的设备 ID 指定已运行的模拟器。
+在 `just ios` 或 `just android` 的交互终端直接按 `r`，在原设备重新编译并启动，无需回车或重新选设备。构建失败后可以按 `r` 重试。`Ctrl+C` 退出开发命令。
 
-启动后使用 Flutter 的交互命令，`r` 热重载、`R` 热重启、`h` 或 `?` 查看帮助、`q` 退出。
+iOS 模拟器和 Android 模拟器、真机使用 `nsh run`。保持开发命令运行，保存 TSX 后界面会自动刷新。Rust 改动需要重新编译并重启原生宿主，若 NSH 未自动完成，按 `r`。iOS 真机由 NSH 打包签名，再由 Xcode 的 `devicectl` 安装与启动。TSX 随签名包交付，修改 TSX 或 Rust 后都要按 `r` 重新打包安装。日志入口见[移动端日志](docs/console-logging.md)。
 
-### 构建产物
+`just ios` 在模拟器上使用 NSH 默认开发宿主 `NshDev`（`com.longbridge.nsh.host`）。真机包使用 [nsh.json](nsh.json) 中的应用标识 `com.tctony.xiaowei`、名称「小微」和图标。
 
-在 `mobile/` 下执行：
+### 连接本地服务器
 
-```sh
-fvm flutter build ios --simulator --debug
-fvm flutter build apk --debug
-fvm dart run tool/build_release.dart ios --no-codesign
-fvm dart run tool/build_release.dart apk
+先按[服务端本地开发](../server/README.md#本地开发)启动 `just server`，再在调试版登录按钮下方打开「连接本地服务器」。首次默认连接线上，调试版记住上次选择。切换时会清空表单并重新连接，登录态按服务器地址分别保存和恢复。已登录时先退出账号，再切换服务器。
+
+- iOS 模拟器直接访问 Mac 上的 `http://127.0.0.1:10001`。通过 `just ios` 安装的真机包只连接线上。
+- Android 模拟器和真机都访问 `http://127.0.0.1:10001`。`just android` 在启动和按 `r` 重启时执行 `adb -s <设备 ID> reverse tcp:10001 tcp:10001`，将设备上的连接转发到开发机。若 ADB 重连后转发消失，按 `r` 恢复。
+
+## UI 原型开发
+
+原型和正式 App 共用 [nsh.json](nsh.json)、包名、构建配置和资源。正式入口 [App.tsx](App.tsx) 始终可运行，不加预览开关。
+
+- 已有页面直接调整正式组件。探索新页面时，在 `mobile/` 下与 `nsh.json` 同级临时创建 `Preview.tsx`，挂载需要评审的组件。通过组件参数传入模拟数据或回调，不读写真实账号。
+- 对比多个方案时，把有差异的组件临时放在 `mobile/previews/`，从 `Preview.tsx` 切换。各方案使用相同的示例数据，复用正式组件和资源。
+- 默认使用已打开的 iOS 模拟器。先用 `xcrun simctl list devices booted` 确认设备，在 `mobile/` 下执行 `nsh run Preview.tsx --target ios --device <已启动的模拟器 UDID>`。常规启动仍用仓库根目录的 `just ios`。
+- 评审通过后，把选中的实现合入 `src/`，将需要长期验证的场景转为 `tests/` 下的用例。删除临时入口、未采用的方案和仅供演示的数据，再从正式入口验收。
+
+例如，临时的 `Preview.tsx` 只需导入[对话测试入口](tests/ChatFixture.tsx)，它会挂载正式的 `Conversation`，通过测试用 `ChatClient` 模拟快照、增量、停止和失败。
+
+```tsx
+import "./tests/ChatFixture";
 ```
 
-Release 入口会在编译前注入 [日志源码位置](docs/console-logging.md)，尚未配置分发签名。可用 `fvm flutter run -d <device-id>` 在可用设备或模拟器上运行。
+## 检查和验收
 
-## 登录链路验证
+如果使用自动下载的 NSH，直接调用 `nsh` 时使用仓库根下的 `target/mobile-tools/nsh-v0.8.1/nsh/bin/nsh`。
 
-在仓库根运行 `node mobile/tool/verify-account.mjs`。当前验证脚本需要 macOS、FVM、Node、Rust、Go 和 curl。它使用隔离服务和内存存储，从 Flutter 表单验证密码登录、真实认证连接、断线重连、会话恢复和退出。平台安全存储和 App 进程重启需分别在 iOS／Android 上验证。
+```sh
+nsh check mobile
+pnpm exec tsgo --noEmit -p mobile/tsconfig.json
+cargo test -p xiaowei-mobile -p xiaowei-mobile-nsh --locked
+node mobile/tests/verify-account.mjs --target ios --device <模拟器 UDID>
+node mobile/tests/verify-account.mjs --target android --device <设备 ID>
+```
+
+隔离验证入口使用 Go WebSocket fixture 和独立存储命名空间，验证错密码、登录、认证连接、凭据轮换、恢复和退出。iOS 的 NSH 自动用例使用模拟器，另用独立测试入口验证对话增量、停止和失败后的交互。模拟器用例与常规包使用不同的 Keychain 标识。真机验收直接用 `just ios` 打开产品 App，并在机上操作。验证打包时使用 `nsh package mobile --target ios` 或 `nsh package mobile --target android`，签名及架构参数见 [NSH 打包说明](https://github.com/longbridge/nsh/blob/v0.8.1/website/docs/packaging.md)。

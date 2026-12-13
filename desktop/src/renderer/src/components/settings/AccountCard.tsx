@@ -1,3 +1,4 @@
+import { type ConnectionStatus, isConnecting } from "@xiaowei/mobile/ui/account";
 import { useRef } from "react";
 import Select from "./Select";
 import SettingCard from "./SettingCard";
@@ -6,7 +7,7 @@ export interface AccountCardProps {
   servers: string[];
   server: string;
   user?: { uid: string; avatar?: string };
-  connectionStatus: "connected" | "disconnected" | "connecting" | "reconnecting";
+  connectionStatus: ConnectionStatus;
   statusMessage?: string;
   busy?: boolean;
   onSelectServer: (server: string) => void;
@@ -36,7 +37,7 @@ export function AccountCard({
     connecting: "云连接：正在连接",
     reconnecting: "云连接：连接中断，正在重连",
   }[connectionStatus];
-  const connecting = connectionStatus === "connecting" || connectionStatus === "reconnecting";
+  const connecting = isConnecting(connectionStatus);
 
   return (
     <SettingCard>

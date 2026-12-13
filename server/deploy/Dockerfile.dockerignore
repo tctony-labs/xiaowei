@@ -10,5 +10,12 @@
 !contracts/out/
 !contracts/out/proto-server-go/
 !contracts/out/proto-server-go/**
+!contracts/out/proto-gateway-go/
+!contracts/out/proto-gateway-go/**
+!gateway/
+!gateway/go/
+!gateway/go/*.go
+!gateway/go/go.mod
+!gateway/go/go.sum
 **/.env
 **/.env.*

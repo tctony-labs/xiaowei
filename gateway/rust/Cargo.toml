@@ -5,10 +5,14 @@ edition = "2024"
 
 [features]
 default = []
+uds = ["dep:proto-gateway-rs", "dep:uuid", "tokio/net", "tokio/io-util"]
+nsh = ["dep:proto-gateway-rs"]
 napi = ["dep:napi", "dep:serde_json"]
 test-fixtures = ["napi", "dep:proto-testing-rs", "dep:proto-llm-rs"]
 
 [dependencies]
+uuid = { version = "1", features = ["v4"], optional = true }
+proto-gateway-rs = { path = "../../contracts/out/proto-gateway-rs", optional = true }
 futures-util = "0.3"
 heck = "0.5"
 napi = { version = "3", features = ["napi8", "async"], optional = true }
@@ -21,6 +25,7 @@ serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 
 [dev-dependencies]
+proto-mobile-rs = { path = "../../contracts/out/proto-mobile-rs" }
 tokio = { version = "1", features = ["test-util"] }
 proto-server-rs = { path = "../../contracts/out/proto-server-rs" }
 proto-agent-rs = { path = "../../contracts/out/proto-agent-rs" }
@@ -28,3 +33,7 @@ proto-llm-rs = { path = "../../contracts/out/proto-llm-rs" }
 proto-desktop-rs = { path = "../../contracts/out/proto-desktop-rs" }
 proto-testing-rs = { path = "../../contracts/out/proto-testing-rs" }
 serde_json = "1"
+
+[[example]]
+name = "uds_fixture"
+required-features = ["uds"]

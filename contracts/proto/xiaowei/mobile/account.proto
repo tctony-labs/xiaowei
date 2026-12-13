@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package xiaowei.mobile;
+
+import "google/protobuf/empty.proto";
+
+// One account per mobile app surface. Credentials stay in the native client.
+service Account {
+  // Restore local state and resume the network client on foreground entry.
+  rpc Activate(google.protobuf.Empty) returns (AccountView);
+  // Cancel active work and suspend the client after credential settlement.
+  rpc Pause(google.protobuf.Empty) returns (google.protobuf.Empty);
+  rpc Login(LoginRequest) returns (AccountView);
+  rpc Perform(AccountOperation) returns (AccountView);
+}
+
+// The UI acknowledges each snapshot before Rust forwards the next one.
+service ConnectionObserver {
+  rpc Changed(ConnectionSnapshot) returns (google.protobuf.Empty);
+}
+
+enum AccountAction {
+  ACCOUNT_ACTION_UNSPECIFIED = 0;
+  ACCOUNT_ACTION_RESTORE = 1;
+  ACCOUNT_ACTION_FORCE_RESTORE = 2;
+  ACCOUNT_ACTION_MAINTAIN = 3;
+  ACCOUNT_ACTION_LOGOUT = 4;
+}
+
+enum ConnectionStatus {
+  CONNECTION_STATUS_UNSPECIFIED = 0;
+  CONNECTION_STATUS_DISCONNECTED = 1;
+  CONNECTION_STATUS_CONNECTING = 2;
+  CONNECTION_STATUS_CONNECTED = 3;
+  CONNECTION_STATUS_RECONNECTING = 4;
+}
+
+message LoginRequest {
+  string email = 1;
+  string password = 2;
+  string device_name = 3;
+}
+
+message AccountOperation {
+  // Unspecified and unknown values are invalid.
+  AccountAction action = 1;
+}
+
+message AccountView {
+  // Absent when signed out.
+  optional string email = 1;
+  // Unix milliseconds. Zero selects the default retry interval.
+  int64 next_maintenance_at_ms = 2;
+  // Absent unless the operation returned a user-facing message.
+  optional string error = 3;
+  string server = 4;
+}
+
+message ConnectionSnapshot {
+  ConnectionStatus status = 1;
+  // Connection generation within the current client, independent of Gateway sessions.
+  uint64 generation = 2;
+  bool rejected = 3;
+}

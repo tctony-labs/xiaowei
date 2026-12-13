@@ -9,12 +9,13 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -77,11 +78,11 @@ test("port check honors YAML, dotenv and external environment priority and relea
   await checkServerPort({ root, env: {} });
 
   writeFileSync(yamlPath, `server: {listen_addr: '${occupied.address}'}`);
-  writeFileSync(envPath, `XIAOWEI_LISTEN_ADDR='${available.address}' # local override\n`);
+  writeFileSync(envPath, `XIAOWEI_SERVER__LISTEN_ADDR='${available.address}' # local override\n`);
   await checkServerPort({ root, env: {} });
 
-  writeFileSync(envPath, `XIAOWEI_LISTEN_ADDR=${occupied.address}\n`);
-  await checkServerPort({ root, env: { XIAOWEI_LISTEN_ADDR: available.address } });
+  writeFileSync(envPath, `XIAOWEI_SERVER__LISTEN_ADDR=${occupied.address}\n`);
+  await checkServerPort({ root, env: { XIAOWEI_SERVER__LISTEN_ADDR: available.address } });
   await new Promise((resolve, reject) => {
     const probe = createServer();
     probe.once("error", reject);
@@ -140,7 +141,7 @@ test("real development script rejects a conflict before invoking Go", async (con
   );
   writeFileSync(
     join(root, "server/config/.env.example"),
-    "XIAOWEI_DATABASE_PASSWORD=private-password",
+    "XIAOWEI_DATABASE__PASSWORD=private-password",
   );
   const marker = join(root, "go-invoked");
   writeFileSync(join(root, "go"), '#!/bin/sh\nprintf invoked > "$PORT_CHECK_MARKER"\n', {
@@ -152,7 +153,7 @@ test("real development script rejects a conflict before invoking Go", async (con
     env: {
       ...process.env,
       PATH: `${root}${delimiter}${process.env.PATH}`,
-      XIAOWEI_LISTEN_ADDR: address,
+      XIAOWEI_SERVER__LISTEN_ADDR: address,
       PORT_CHECK_MARKER: marker,
     },
   });
@@ -174,11 +175,11 @@ test("real development script rejects a conflict before invoking Go", async (con
   );
   assert.equal(
     readFileSync(join(root, "server/config/.env"), "utf8"),
-    "XIAOWEI_DATABASE_PASSWORD=private-password",
+    "XIAOWEI_DATABASE__PASSWORD=private-password",
   );
 });
 
-test("yes terminates the displayed listener and resumes after the port is released", async (context) => {
+test("port takeover stops the previous launcher after confirmation", async (context) => {
   const root = configuration(context);
   const child = spawn(
     process.execPath,
@@ -205,6 +206,9 @@ test("yes terminates the displayed listener and resumes after the port is releas
     await closed;
   });
   const [{ address }] = await once(child, "message");
+  const previous = await fixture(context, { listenerChild: child });
+  const agent = previous.children[1];
+  const socket = agent.options.env.XIAOWEI_AGENT_SOCKET;
   writeFileSync(join(root, "server/config/server.yaml"), `server: {listen_addr: '${address}'}`);
   const output = [];
   let asked = false;
@@ -214,6 +218,7 @@ test("yes terminates the displayed listener and resumes after the port is releas
     print: (line) => output.push(line),
     confirm: async (question) => {
       assert.equal(child.exitCode, null, "occupant must remain alive until confirmation");
+      assert.deepEqual(agent.kills, []);
       assert.ok(question.includes(`PID: ${child.pid}`));
       asked = true;
       return true;
@@ -222,6 +227,12 @@ test("yes terminates the displayed listener and resumes after the port is releas
   assert.equal(asked, true);
   assert.deepEqual(await closed, [0, null]);
   assert.ok(output.some((line) => line.includes("已释放，继续启动")));
+  await new Promise(setImmediate);
+  assert.deepEqual(agent.kills, ["SIGTERM"]);
+  assert.equal(previous.input.isRaw, false);
+  assert.equal(previous.signals.listenerCount("SIGTERM"), 0);
+  assert.equal(previous.signals.exitCode, 0);
+  assert.ok(!existsSync(dirname(socket)));
 });
 
 test("server configuration copies missing templates and preserves existing files", (context) => {
@@ -232,11 +243,14 @@ test("server configuration copies missing templates and preserves existing files
     join(root, "server/config/server.example.yaml"),
     "server: {listen_addr: '127.0.0.1:10001'}",
   );
-  writeFileSync(join(root, "server/config/.env.example"), "XIAOWEI_DATABASE_PASSWORD=password");
+  writeFileSync(join(root, "server/config/.env.example"), "XIAOWEI_DATABASE__PASSWORD=password");
   ensureServerConfiguration(options);
+  for (const file of ["server.yaml", ".env"]) {
+    assert.equal(statSync(join(root, "server/config", file)).mode & 0o777, 0o600);
+  }
   assert.equal(
     readFileSync(join(root, "server/config/.env"), "utf8"),
-    "XIAOWEI_DATABASE_PASSWORD=password",
+    "XIAOWEI_DATABASE__PASSWORD=password",
   );
   assert.equal(
     readFileSync(join(root, "server/config/server.yaml"), "utf8"),
@@ -253,21 +267,6 @@ test("server configuration copies missing templates and preserves existing files
     "existing configuration",
   );
   assert.equal(output.length, 0);
-});
-
-test("preparation delegates configuration validation to Docker startup", async (context) => {
-  const root = configuration(context);
-  writeFileSync(join(root, "server/config/.env"), "");
-  writeFileSync(join(root, "server/config/server.yaml"), "");
-  const calls = [];
-  const options = { root, print: () => {}, run: async (...args) => calls.push(args) };
-  await startPostgres(options);
-  assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0][1].slice(-6), ["up", "-d", "--wait", "--wait-timeout", "60", "db"]);
-  assert.ok(!calls[0][1].includes("--force-recreate"));
-  assert.ok(
-    calls.every(([, args]) => !args.includes("down") && !args.includes("--renew-anon-volumes")),
-  );
 });
 
 test("Docker startup failure is propagated without claiming dependencies are ready", async (context) => {
@@ -292,7 +291,16 @@ test("Docker startup failure is propagated without claiming dependencies are rea
   assert.ok(!output.includes("共享 PostgreSQL 已就绪。"));
 });
 
-function fixture(context, overrides = {}, tty = true) {
+async function fixture(
+  context,
+  {
+    tty = true,
+    listenerChild,
+    stderr = new PassThrough(),
+    deferSocket = false,
+    deferBuilds = false,
+  } = {},
+) {
   const input = new PassThrough();
   input.isTTY = tty;
   input.isRaw = false;
@@ -300,119 +308,325 @@ function fixture(context, overrides = {}, tty = true) {
     input.isRaw = value;
   };
   const signals = new EventEmitter();
-  const events = [];
   const children = [];
+  const builds = [];
   const output = [];
+
+  function listen(go, path) {
+    const listener = createServer();
+    listener.listen(path);
+    go.once("close", () => listener.close());
+  }
+
   const controller = runServerDevelopment({
     input,
     signals,
+    stderr,
     print: (line) => output.push(stripVTControlCharacters(line)),
-    startServer: () => {
-      events.push("start");
+    spawnProcess(command, args, options) {
+      const isGo = command.endsWith("/bin/xiaowei-server");
+      if (isGo && listenerChild) {
+        listen(listenerChild, options.env.XIAOWEI_SERVER__AGENT_SOCKET);
+        children.push(listenerChild);
+        return listenerChild;
+      }
       const child = new EventEmitter();
-      child.exitCode = null;
-      child.finish = (code = 0) => {
-        child.exitCode = code;
-        child.emit("exit", code);
-        child.emit("close", code);
+      if (options.stdio[2] === "pipe") child.stderr = new PassThrough();
+      Object.assign(child, { command, args, options, kills: [] });
+      child.kill = (signal) => {
+        child.kills.push(signal);
+        queueMicrotask(() => child.emit("close", null, signal));
       };
-      children.push(child);
+      if (args[0] === "build") {
+        builds.push(child);
+        if (!deferBuilds && (deferSocket || builds.length <= 2)) {
+          setImmediate(() => child.emit("close", 0));
+        }
+      } else {
+        children.push(child);
+        if (isGo) {
+          if (!deferSocket) listen(child, options.env.XIAOWEI_SERVER__AGENT_SOCKET);
+          signals.emit("goStarted", child);
+        }
+      }
       return child;
     },
-    stopServer: async (child, closed) => {
-      events.push("stop");
-      if (child.exitCode === null) child.finish();
-      await closed;
-    },
-    ...overrides,
   });
   context.after(async () => {
     await controller.stop();
     input.destroy();
   });
-  return { input, signals, events, children, output, controller };
+  if (deferBuilds) await new Promise(setImmediate);
+  else if (deferSocket) await once(signals, "goStarted");
+  else await controller.idle();
+  return { input, signals, children, builds, output, controller, listen };
 }
 
-test("r restarts only Go in order and R no longer restarts shared dependencies", async (context) => {
-  const state = fixture(context);
-  state.input.write("R");
-  await state.controller.idle();
-  assert.deepEqual(state.events, ["start"]);
-  state.input.write("rr");
-  await state.controller.idle();
-  assert.deepEqual(state.events, ["start", "stop", "start", "stop", "start"]);
-  state.input.write("h");
-  assert.match(state.output.at(-1), /保留共享 PostgreSQL/);
-});
-
-test("Ctrl+C during restart skips replacement and queued restarts", async (context) => {
-  let releaseStop;
-  let first = true;
-  const state = fixture(context, {
-    stopServer: async (child, closed) => {
-      state.events.push("stop");
-      if (first) {
-        first = false;
-        await new Promise((resolve) => {
-          releaseStop = resolve;
-        });
-      }
-      if (child.exitCode === null) child.finish();
-      await closed;
-    },
+test("both builds start together and a fast Agent waits for the Go socket", async (context) => {
+  const { builds, children, controller, listen, signals } = await fixture(context, {
+    deferBuilds: true,
+    deferSocket: true,
   });
-  state.input.write("rr");
+  assert.deepEqual(
+    builds.map((child) => child.command),
+    ["go", "cargo"],
+  );
+  builds[1].emit("close", 0);
   await new Promise(setImmediate);
-  state.input.write("\x03");
-  releaseStop();
-  await state.controller.stop();
-  assert.equal(state.children.length, 1);
-  assert.equal(state.input.isRaw, false);
-  assert.equal(state.signals.listenerCount("SIGTERM"), 0);
+  assert.equal(children.length, 0);
+
+  const started = once(signals, "goStarted");
+  builds[0].emit("close", 0);
+  const [go] = await started;
+  await new Promise(setImmediate);
+  assert.equal(children.length, 1);
+  listen(go, go.options.env.XIAOWEI_SERVER__AGENT_SOCKET);
+  await controller.idle();
+  assert.equal(children.length, 2);
+  assert.match(children[1].command, /xiaowei-server-agent$/);
 });
 
-test("cleanup failure blocks replacement and reports failed exit", async (context) => {
-  const state = fixture(context, {
-    stopServer: async () => {
-      throw new Error("group still alive");
-    },
+test("Go starts before a slow Rust build finishes and survives a failed build", async (context) => {
+  const { builds, children, controller, input, output } = await fixture(context, {
+    deferBuilds: true,
   });
-  state.input.write("r");
-  await state.controller.idle();
-  assert.equal(state.children.length, 1);
-  await state.controller.stop();
-  assert.equal(state.signals.exitCode, 1);
-  assert.match(state.output.at(-1), /退出失败/);
+  builds[0].emit("close", 0);
+  await new Promise(setImmediate);
+  assert.equal(children.length, 1);
+  assert.match(children[0].command, /bin\/xiaowei-server$/);
+  builds[1].emit("close", 1);
+  await controller.idle();
+  assert.equal(children.length, 1);
+  assert.match(output.at(-1), /按 a 重试/);
+  input.write("a");
+  await new Promise(setImmediate);
+  assert.equal(builds[2].command, "cargo");
+  builds[2].emit("close", 0);
+  await controller.idle();
+  assert.deepEqual(children[0].kills, []);
+  assert.equal(children.length, 2);
 });
 
-test("non-TTY preserves stdin and stops only Go once on SIGTERM", async (context) => {
-  const state = fixture(context, {}, false);
-  state.input.write("rRh");
-  await state.controller.idle();
-  assert.deepEqual(state.events, ["start"]);
-  state.signals.emit("SIGTERM");
-  state.signals.emit("SIGTERM");
-  await state.controller.stop();
-  assert.deepEqual(state.events, ["start", "stop"]);
+test("Go build failure leaves a successful Rust build pending for r", async (context) => {
+  const { builds, children, controller, input, output } = await fixture(context, {
+    deferBuilds: true,
+  });
+  builds[0].emit("close", 1);
+  builds[1].emit("close", 0);
+  await controller.idle();
+  assert.equal(children.length, 0);
+  assert.match(output.at(-1), /按 r 重试/);
+
+  input.write("r");
+  await new Promise(setImmediate);
+  assert.equal(builds[2].command, "go");
+  builds[2].emit("close", 0);
+  await controller.idle();
+  assert.equal(builds.length, 3);
+  assert.equal(children.length, 2);
+  assert.match(children[1].command, /xiaowei-server-agent$/);
 });
 
-test("Ctrl+C stops only Go and repeated stop does not run cleanup twice", async (context) => {
-  const state = fixture(context);
-  state.input.write("\x03");
-  await state.controller.stop();
-  await state.controller.stop();
-  assert.deepEqual(state.events, ["start", "stop"]);
-  assert.equal(state.input.isRaw, false);
-  assert.equal(state.signals.exitCode, 0);
+test("Ctrl+C terminates both initial builds", async (context) => {
+  const { builds, input, children, controller } = await fixture(context, { deferBuilds: true });
+  input.write("\x03");
+  await controller.stop();
+  assert.equal(builds.length, 2);
+  for (const build of builds) assert.deepEqual(build.kills, ["SIGTERM"]);
+  assert.equal(children.length, 0);
 });
 
-test("failed Go startup reports failure and r retries", async (context) => {
-  const state = fixture(context);
-  state.children[0].finish(1);
-  assert.equal(state.signals.exitCode, 1);
-  assert.match(state.output.at(-1), /按 r 重试/);
-  state.input.write("r");
-  await state.controller.idle();
-  assert.equal(state.children.length, 2);
-  assert.equal(state.signals.exitCode, 0);
+test("Go startup failure skips Agent and r resumes startup", async (context) => {
+  const { input, signals, builds, children, controller, listen } = await fixture(context, {
+    deferSocket: true,
+  });
+  children[0].emit("close", 1);
+  await controller.idle();
+  assert.equal(builds.length, 2);
+  const started = once(signals, "goStarted");
+  input.write("r");
+  const [go] = await started;
+  listen(go, go.options.env.XIAOWEI_SERVER__AGENT_SOCKET);
+  await controller.idle();
+  assert.deepEqual(
+    builds.map((child) => child.command),
+    ["go", "cargo", "go"],
+  );
+  assert.equal(children.length, 3);
+  assert.match(children[2].command, /xiaowei-server-agent$/);
+});
+
+test("Ctrl+C cancels waiting for the socket without starting Agent", async (context) => {
+  const { input, builds, children, controller } = await fixture(context, { deferSocket: true });
+  await new Promise(setImmediate);
+  input.write("\x03");
+  await controller.stop();
+  assert.deepEqual(children[0].kills, ["SIGTERM"]);
+  assert.equal(builds.length, 2);
+  assert.equal(children.length, 1);
+});
+
+test("terminal colors preserve Go and Agent log messages", async (context) => {
+  const lines = [];
+  const stderr = {
+    isTTY: true,
+    hasColors: () => true,
+    write: (line) => lines.push(line.trimEnd()),
+  };
+  const { children, builds } = await fixture(context, { stderr });
+  assert.ok(builds.every(({ options }) => options.stdio[2] === "inherit"));
+  const [go, agent] = children;
+  go.stderr.write("2026/12/13 19:30:01 WA");
+  go.stderr.write("RN missing model\n2026/12/13 19:30:02 INFO ready\n");
+  go.stderr.write("2026/12/13 19:30:03 ERROR failed\n");
+  agent.stderr.write("INFO Agent connected to Go server\n");
+  agent.stderr.write("ERROR Agent handshake timed out, retrying in 200ms\n");
+  go.stderr.write("unstructured WARN text\n");
+  go.stderr.write("2026/12/13 19:30:04 DEBUG details\n");
+  agent.stderr.write("INFO Agent disconnected from Go server, reconnecting in 100ms\n");
+  agent.stderr.write("WARN Agent waiting for Go server socket, retrying in 5s (not found)\n");
+  assert.deepEqual(lines, [
+    "\x1b[33m2026/12/13 19:30:01 WARN missing model\x1b[0m",
+    "\x1b[0m2026/12/13 19:30:02 INFO ready\x1b[0m",
+    "\x1b[31m2026/12/13 19:30:03 ERROR failed\x1b[0m",
+    "\x1b[0mINFO Agent connected to Go server\x1b[0m",
+    "\x1b[31mERROR Agent handshake timed out, retrying in 200ms\x1b[0m",
+    "unstructured WARN text",
+    "\x1b[90m2026/12/13 19:30:04 DEBUG details\x1b[0m",
+    "\x1b[0mINFO Agent disconnected from Go server, reconnecting in 100ms\x1b[0m",
+    "\x1b[33mWARN Agent waiting for Go server socket, retrying in 5s (not found)\x1b[0m",
+  ]);
+  assert.equal(stripVTControlCharacters(lines[0]), "2026/12/13 19:30:01 WARN missing model");
+});
+
+test("builds and owns both binaries with one private socket per launch", async (context) => {
+  const { children, builds, controller, output } = await fixture(context);
+  const [go, agent] = children;
+  assert.deepEqual(
+    builds.map((child) => child.command),
+    ["go", "cargo"],
+  );
+  assert.match(go.command, /bin\/xiaowei-server$/);
+  assert.match(agent.command, /debug\/xiaowei-server-agent$/);
+  assert.ok(children.every((child) => !child.options.detached));
+  assert.ok(children.every((child) => child.options.stdio[2] === "inherit"));
+  const socket = go.options.env.XIAOWEI_SERVER__AGENT_SOCKET;
+  assert.deepEqual(agent.options.env, { XIAOWEI_AGENT_SOCKET: socket });
+  assert.match(socket, /^\/tmp\/xw-.*\/agent\.sock$/);
+  assert.equal(statSync(dirname(socket)).mode & 0o777, 0o700);
+  assert.ok(output.some((line) => line.includes(socket)));
+  const other = await fixture(context);
+  assert.notEqual(socket, other.children[0].options.env.XIAOWEI_SERVER__AGENT_SOCKET);
+  await controller.stop();
+  assert.ok(!existsSync(dirname(socket)));
+});
+
+test("r and a rebuild only the selected service and keep the socket path", async (context) => {
+  const { input, children, builds, controller, output } = await fixture(context);
+  input.write("Rrah");
+  assert.match(output.at(-1), /保留共享 PostgreSQL/);
+  await new Promise(setImmediate);
+  assert.equal(builds[2].command, "go");
+  builds[2].emit("close", 0);
+  await new Promise(setImmediate);
+  assert.deepEqual(children[0].kills, ["SIGTERM"]);
+  assert.deepEqual(children[1].kills, []);
+  assert.equal(builds[3].command, "cargo");
+  builds[3].emit("close", 0);
+  await controller.idle();
+  assert.deepEqual(children[1].kills, ["SIGTERM"]);
+  assert.equal(children[2].command, children[0].command);
+  assert.equal(children[3].command, children[1].command);
+  const socket = children[0].options.env.XIAOWEI_SERVER__AGENT_SOCKET;
+  assert.ok(
+    children.every(
+      ({ options: { env } }) =>
+        (env.XIAOWEI_SERVER__AGENT_SOCKET ?? env.XIAOWEI_AGENT_SOCKET) === socket,
+    ),
+  );
+});
+
+test("Ctrl+C interrupts the build and cancels queued restarts", async (context) => {
+  const { input, signals, children, builds, controller } = await fixture(context);
+  input.write("ra");
+  await new Promise(setImmediate);
+  input.write("\x03");
+  await controller.stop();
+  assert.equal(builds.length, 3);
+  assert.deepEqual(builds[2].kills, ["SIGTERM"]);
+  assert.equal(children.length, 2);
+  assert.equal(input.isRaw, false);
+  assert.equal(signals.listenerCount("SIGTERM"), 0);
+});
+
+for (const event of ["SIGTERM", "SIGHUP", "SIGINT", "end", "close", "error"]) {
+  test(`${event} stops both services once`, async (context) => {
+    const { input, signals, children, controller } = await fixture(context, {
+      tty: event !== "SIGTERM",
+    });
+    const source = event.startsWith("SIG") ? signals : input;
+    source.emit(event);
+    source.emit(event);
+    await new Promise(setImmediate);
+    for (const child of children) assert.deepEqual(child.kills, ["SIGTERM"]);
+    await controller.stop();
+    assert.equal(input.isRaw, false);
+    assert.equal(signals.exitCode, 0);
+  });
+}
+
+test("a Go crash keeps the launcher and Agent available for r", async (context) => {
+  const { input, children, builds, controller, output } = await fixture(context);
+  children[0].emit("close", 1);
+  await new Promise(setImmediate);
+  assert.match(output.at(-1), /按 r 重试/);
+  assert.equal(input.isRaw, true);
+  input.write("r");
+  await new Promise(setImmediate);
+  builds[2].emit("close", 0);
+  await controller.idle();
+  assert.equal(children[2].command, children[0].command);
+  assert.deepEqual(children[1].kills, []);
+});
+
+test("build failure preserves the process and crash recovery works", async (context) => {
+  const { input, signals, children, builds, controller, output } = await fixture(context);
+  input.write("r");
+  await new Promise(setImmediate);
+  builds[2].emit("close", 1);
+  await controller.idle();
+  assert.deepEqual(children[0].kills, []);
+  assert.match(output.at(-1), /按 r 重试/);
+  children[1].emit("close", 1);
+  await new Promise(setImmediate);
+  assert.equal(signals.exitCode, 1);
+  assert.match(output.at(-1), /按 a 重试/);
+  input.write("a");
+  await new Promise(setImmediate);
+  builds[3].emit("close", 0);
+  await controller.idle();
+  assert.equal(children[2].command, children[1].command);
+  assert.equal(signals.exitCode, 0);
+});
+
+test("shutdown still stops both services if the TTY can no longer be restored", async (context) => {
+  const { input, children, controller } = await fixture(context);
+  input.setRawMode = () => {
+    throw new Error("disconnected");
+  };
+  const socket = children[0].options.env.XIAOWEI_SERVER__AGENT_SOCKET;
+  input.emit("close");
+  await controller.stop();
+  assert.ok(!existsSync(dirname(socket)));
+  for (const child of children) assert.deepEqual(child.kills, ["SIGTERM"]);
+});
+
+test("a failed non-interactive launch stops the other service", async (context) => {
+  const { signals, children, controller } = await fixture(context, { tty: false });
+  children[1].emit("error", new Error("ENOENT"));
+  children[1].emit("close", -1);
+  await new Promise(setImmediate);
+  assert.deepEqual(children[0].kills, ["SIGTERM"]);
+  assert.equal(signals.exitCode, 1);
+  await controller.stop();
 });

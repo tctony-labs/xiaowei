@@ -9,6 +9,13 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const hook = join(root, "scripts/pre-commit.mjs");
 
+const goModules = [
+  "server",
+  "contracts/out/proto-server-go",
+  "contracts/out/proto-gateway-go",
+  "gateway/go",
+];
+
 function fixture(context) {
   const directory = mkdtempSync(join(tmpdir(), "xiaowei-pre-commit-"));
   context.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -52,7 +59,7 @@ process.exit(result.status ?? 1);
     );
     write(`${name}/src/lib.rs`, "pub fn example() {}\n");
   }
-  for (const name of ["server", "contracts/out/proto-server-go"]) {
+  for (const name of goModules) {
     write(`${name}/go.mod`, `module example/${name}\n\ngo 1.26.0\n`);
     write(`${name}/main.go`, "package example\n\nfunc Example() {}\n");
   }
@@ -150,6 +157,10 @@ test("proto generated files keep their original bytes and still run the workspac
   const generated = {
     "contracts/out/proto-desktop-rs/src/gen/example.rs": "pub struct Generated {pub value:u32}\n",
     "contracts/out/proto-desktop-ts/src/gen/example.ts": "export const generated={value:1}\n",
+    "contracts/out/proto-gateway-ts/src/gen/example.ts": "export const generated={value:1}\n",
+    "contracts/out/proto-gateway-go/gen/example.pb.go":
+      "package generated\nfunc Generated( ) { }\n",
+    "contracts/out/proto-gateway-rs/src/gen/example.rs": "pub struct Generated {pub value:u32}\n",
     "contracts/out/proto-server-go/gen/example.pb.go": "package generated\nfunc Generated( ) { }\n",
   };
   for (const [path, contents] of Object.entries(generated)) {
@@ -204,8 +215,9 @@ test("the repository just format entry formats files across the workspace withou
   const { directory, env, write, read, git } = fixture(context);
   write("other.js", "console.log( 'unstaged' )\n");
   write("modern/src/lib.rs", "pub fn example( ) { }\n");
-  write("server/main.go", "package example\nfunc Example( ) { }\n");
-  write("contracts/out/proto-server-go/main.go", "package example\nfunc Example( ) { }\n");
+  for (const name of goModules) {
+    write(`${name}/main.go`, "package example\nfunc Example( ) { }\n");
+  }
   const index = git("write-tree");
   const result = spawnSync(
     "just",
@@ -219,10 +231,8 @@ test("the repository just format entry formats files across the workspace withou
   assert.equal(result.status, 0, result.stderr);
   assert.equal(read("other.js"), 'console.log("unstaged");\n');
   assert.equal(read("modern/src/lib.rs"), "pub fn example() {}\n");
-  assert.equal(read("server/main.go"), "package example\n\nfunc Example() {}\n");
-  assert.equal(
-    read("contracts/out/proto-server-go/main.go"),
-    "package example\n\nfunc Example() {}\n",
-  );
+  for (const name of goModules) {
+    assert.equal(read(`${name}/main.go`), "package example\n\nfunc Example() {}\n");
+  }
   assert.equal(git("write-tree"), index);
 });

@@ -1,0 +1,27 @@
+**
+!Cargo.toml
+!Cargo.lock
+# Cargo resolves manifests and targets for the whole workspace.
+!desktop/inspect/Cargo.toml
+!desktop/inspect/src/main.rs
+!mobile/rust/Cargo.toml
+!mobile/rust/src/lib.rs
+!contracts/tools/Cargo.toml
+!contracts/tools/src/main.rs
+!contracts/out/*-rs/Cargo.toml
+!contracts/out/*-rs/src/lib.rs
+!crates/*/Cargo.toml
+!crates/*/src/lib.rs
+!crates/*/*/Cargo.toml
+!crates/*/*/src/lib.rs
+# Only the Agent dependency tree needs full source.
+!contracts/out/proto-agent-rs/src/**
+!contracts/out/proto-gateway-rs/src/**
+!contracts/out/proto-llm-rs/src/**
+!crates/xw-agent*/src/**
+!crates/xw-sandboxed-exec/src/**
+!gateway/rust/Cargo.toml
+!gateway/rust/src/**
+!server/agent/Cargo.toml
+!server/agent/src/**
+!gateway/rust/examples/*.rs

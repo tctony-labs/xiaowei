@@ -142,17 +142,17 @@ Quick Chat 拟成为云端实例的快捷入口，与手机访问用户有权使
 | [Go 服务端](../../../server/README.md) | 提供账号、设备会话、网络与持久化基础；增加实例、成员关系、协调与任务业务 |
 | [Agent Core](../../../crates/xw-agent/README.md) 与 [Agent Chat](../archived/2026-09-28-agent-chat.md) | 复用有效的会话、工具循环、历史与交互机制，作为 Worker 和本地 Chat 的执行基础；不同宿主的接入仍需设计 |
 | [Quick Chat](../../../desktop/docs/quick-chat.md) | 从现有本地聊天入口调整为云端实例入口，支持明确目标实例；本地聊天另有承载位置 |
-| [iOS App](../../../ios/README.md) 与 [移动接入](../../../ios/docs/development.md) | 复用现有 SwiftUI、登录及共享网络基础，增加 Personal Agent 交互和所选手机 Worker 能力 |
+| [NSH App](../../../mobile/README.md) 与 [移动接入](../../../crates/xiaowei-mobile/README.md) | 复用现有 TSX 界面、登录及共享网络基础，增加 Personal Agent 交互和所选手机 Worker 能力 |
 | [xwapi](../../../docs/xwapi.md) | 提供客户端访问服务器的现有基础，后续扩展所需业务接入 |
 
 现有本地 Agent、账号和网络连接不等于多实例、共享使用或跨端 Worker 已经实现。服务器与手机的模型、工具及运行资源如何接入，需要按实际能力评估，不能直接将 Electron／napi 装配视为跨平台实现。
 
-现有 [Agent Chat](../archived/2026-09-28-agent-chat.md)、[Flutter 移动客户端与设备授权](../active/2026-10-25-mobile-development.md) 和[服务器建设](../active/2026-10-11-server-development.md)保留各自已确定的范围。本事项承载 Personal Agent 总体结构及其新增集成；具体实施时再对齐依赖，不重复记录或默认完成原事项尚未交付的能力。
+现有 [Agent Chat](../archived/2026-09-28-agent-chat.md)、[NSH 移动客户端与设备授权](../active/2026-10-25-mobile-development.md) 和[服务器建设](../active/2026-10-11-server-development.md)保留各自已确定的范围。本事项承载 Personal Agent 总体结构及其新增集成；具体实施时再对齐依赖，不重复记录或默认完成原事项尚未交付的能力。
 
 ## Current work
 
 2026-11-02 已读取文章并结合当前代码梳理总体结构。总体实体采用 Personal Agent Instance，运行在服务器；支持一个用户使用多个实例、多个用户共同使用同一实例。手机与 Quick Chat 访问目标实例，服务器／Mac／手机均可作为 Worker，按用户要求、任务类型和所需环境动态分发。本地 Chat 独立窗口保留为待细化方案。
 
-本轮只维护总体架构 proposal，不修改运行代码、业务契约或长期文档，不创建实施 Plan，也不变更其他 record 的状态。
+[Super Agent](../active/2026-11-30-super-agent.md#current-work) 跟踪已确认的 iOS 界面和无工具对话方案。Go Server 和 Rust Agent 已确认分镜像运行，内部通信方案见[服务端设计](../active/2026-11-30-super-agent/server-architecture.md)。本文保留整体方向，其余能力尚未排期。
 
 后续再明确具体使用场景与交付范围，包括实例的创建／管理、成员权限与可见范围、Worker 的接入范围与实际能力、服务端运行时与模型接入、通信及持久化、调度与恢复策略，以及实例切换和本地 Chat 窗口方案。当前不以这些细节作为整体结构讨论的前置。

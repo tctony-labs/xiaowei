@@ -169,7 +169,7 @@ Claude 的真实端点测试延后，单独保留计划。 [Claude 验收计划]
 
 #### sol 实际请求链路核对（2026-10-11）
 
-按用户要求只读核对本地模型配置、线上部署与对应源码：显示 provider 为 tctony，provider 标识 custom，api 为 openai-responses；配置启用 WebSocket／auto，没有 compat 覆盖或 Responses Lite header。请求经过 token.edge.tctony.com 的 CLIProxyAPI，线上容器版本为 `81e9a1c67bd74169b23772ee848b215e4e8ee1db`，服务端 alias 将 sol 映射到 codex 通道的 gpt-6.1-sol。Codex executor 的默认上游为 `https://chatgpt.com/backend-api/codex/responses`；本次未抓取选中凭据的最终上游请求，不能把源码默认地址视为对所有凭据覆盖的实测。
+按用户要求只读核对本地模型配置、线上部署与对应源码：显示 provider 为 tctony，provider 标识 custom，api 为 openai-responses；配置启用 WebSocket／auto，没有 compat 覆盖或 Responses Lite header。请求经过 CLIProxyAPI，线上容器版本为 `81e9a1c67bd74169b23772ee848b215e4e8ee1db`，服务端 alias 将 sol 映射到 codex 通道的 gpt-6.1-sol。Codex executor 的默认上游为 `https://chatgpt.com/backend-api/codex/responses`；本次未抓取选中凭据的最终上游请求，不能把源码默认地址视为对所有凭据覆盖的实测。
 
 Pi 0.87.1 的 Responses 默认关闭中途系统消息、additional_tools 和 tool search；tools 由当前集合生成。现有 WebSocket 补丁的 getCachedWebSocketInputDelta 先比较 input／previous_response_id 之外的全部请求字段；tools 变化会使比较失败，清除本次续接基线并发送完整请求，而非发送 previous_response_id＋input delta。这是传输续接行为，不能直接等同上游 KV cache 全部失效。
 

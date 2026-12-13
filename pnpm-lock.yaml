@@ -230,6 +230,25 @@ importers:
         specifier: 4.23.13
         version: 4.23.13
 
+  contracts/out/proto-gateway-ts:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 'catalog:'
+        version: 2.15.0
+    devDependencies:
+      '@types/node':
+        specifier: 26.5.1
+        version: 26.5.1
+      tsx:
+        specifier: 4.23.13
+        version: 4.23.13
+
+  contracts/out/proto-mobile-ts:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 'catalog:'
+        version: 2.15.0
+
   crates/xiaowei-agent/napi:
     devDependencies:
       '@bufbuild/protobuf':
@@ -271,6 +290,9 @@ importers:
 
   desktop:
     dependencies:
+      '@xiaowei/mobile':
+        specifier: workspace:*
+        version: link:../mobile
       xiaowei-agent:
         specifier: workspace:*
         version: link:../crates/xiaowei-agent/napi
@@ -395,6 +417,9 @@ importers:
       proto-desktop-ts:
         specifier: workspace:*
         version: link:../../contracts/out/proto-desktop-ts
+      proto-gateway-ts:
+        specifier: workspace:*
+        version: link:../../contracts/out/proto-gateway-ts
       vite:
         specifier: 7.3.6
         version: 7.3.6(@types/node@26.5.1)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.13)
@@ -410,6 +435,9 @@ importers:
       '@bufbuild/protobuf':
         specifier: 'catalog:'
         version: 2.15.0
+      proto-gateway-ts:
+        specifier: workspace:*
+        version: link:../../contracts/out/proto-gateway-ts
     devDependencies:
       '@types/node':
         specifier: 26.5.1
@@ -423,6 +451,18 @@ importers:
       tsx:
         specifier: 4.23.13
         version: 4.23.13
+
+  mobile:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 'catalog:'
+        version: 2.15.0
+      proto-mobile-ts:
+        specifier: workspace:*
+        version: link:../contracts/out/proto-mobile-ts
+      xiaowei-gateway:
+        specifier: workspace:*
+        version: link:../gateway/ts
 
   packages/source-log:
     dependencies:

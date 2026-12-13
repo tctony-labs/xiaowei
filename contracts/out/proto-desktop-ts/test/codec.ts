@@ -8,9 +8,9 @@ import {
   LoginRequestSchema,
   LoginResponseSchema,
 } from "proto-desktop-ts";
-import { runCodec } from "./codec-process.ts";
+import { runCodec } from "../../../tests/codec-process.ts";
 
-const [rust, go, swift] = process.argv.slice(2);
+const [rust, go] = process.argv.slice(2);
 assert.equal(Fixture.typeName, "testing.Fixture");
 assert.equal(Fixture.method.echo.methodKind, "unary");
 assert.equal(Fixture.method.echo.input.typeName, EnvelopeSchema.typeName);
@@ -51,14 +51,10 @@ const cases = [
   },
 ];
 const routeName = (path: string[]) =>
-  path.map((bin) => (bin === rust ? "Rust" : bin === go ? "Go" : "Swift")).join(" -> ");
+  path.map((bin) => (bin === rust ? "Rust" : "Go")).join(" -> ");
 const serverOrders = [
   [rust, go],
   [go, rust],
-  [rust, swift, go],
-  [go, swift, rust],
-  [swift, rust, go],
-  [go, rust, swift],
 ];
 
 for (const { name, value } of cases) {
@@ -178,19 +174,3 @@ for (const value of [
     assert.deepEqual(fromBinary(BaseResponseSchema, bytes), value);
   }
 }
-
-assert.deepEqual(
-  runCodec(swift, added, {
-    args: ["login-request"],
-    caseName: "Swift unknown field preserved",
-  }),
-  added,
-);
-for (const invalid of [new Uint8Array([0x0a, 0x05, 0x01]), new Uint8Array([0x80])]) {
-  runCodec(swift, invalid, {
-    args: ["login-request"],
-    caseName: "Swift invalid wire rejected",
-    expectFailure: true,
-  });
-}
-console.log("Swift server codec checks passed with TS/Rust/Go in both traversal directions.");

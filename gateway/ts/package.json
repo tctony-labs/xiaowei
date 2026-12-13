@@ -19,6 +19,12 @@
       "source": "./src/core/protocol.ts",
       "import": "./dist/core/protocol.js"
     },
+    "./uds": {
+      "types": "./src/uds/index.ts",
+      "source": "./src/uds/index.ts",
+      "import": "./dist/uds/index.js"
+    },
+    "./nsh": "./src/nsh/index.ts",
     "./rust-napi": {
       "types": "./src/main/rust-napi.ts",
       "source": "./src/main/rust-napi.ts",
@@ -56,7 +62,8 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@bufbuild/protobuf": "catalog:"
+    "@bufbuild/protobuf": "catalog:",
+    "proto-gateway-ts": "workspace:*"
   },
   "devDependencies": {
     "proto-desktop-ts": "workspace:*",

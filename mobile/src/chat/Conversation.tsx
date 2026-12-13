@@ -1,0 +1,192 @@
+import {
+  createMotion,
+  effect,
+  Image,
+  Keyboard,
+  reduceMotion,
+  Scroll,
+  type ScrollRef,
+  Text,
+  View,
+} from "nsh";
+import { Button, Input, Toast } from "nsh/base";
+import { ChatStatus } from "proto-mobile-ts";
+import send from "../../assets/send.svg";
+import type { ChatClient } from "../gateway";
+import { createConversation } from "./store";
+
+type Chat = ReturnType<typeof createConversation>;
+
+function Composer(props: { chat: Chat; submit: () => void }) {
+  const { draft, running, stop, notice, pending } = props.chat;
+  return (
+    <View class="px-4 pb-2 pt-3">
+      <If when={notice()}>
+        <View class="pointer-events-none absolute bottom-full left-4 right-4 items-center">
+          <Toast
+            testID="chat.notice"
+            accessibilityLabel={notice()}
+            transitionStatus="present"
+            swipeDirection={null}
+            class="rounded-2xl bg-[#14243b] px-4 py-3"
+          >
+            <Text class="text-center text-sm text-white">{notice()}</Text>
+          </Toast>
+        </View>
+      </If>
+      <View
+        class="flex-row items-end rounded-[28px] border border-[#dbe3ee] bg-white p-[6px]"
+        style={{ boxShadow: "0 4px 18px #193d7510" }}
+      >
+        <Input
+          testID="chat.input"
+          accessibilityLabel="消息"
+          value={draft()}
+          onChange={({ value }) => {
+            // iOS 收起键盘时可能再次上报相同的草稿，保留未发送提示。
+            if (value === draft()) return;
+            draft.set(value);
+            notice.set("");
+          }}
+          placeholder="发消息给小微"
+          onSubmit={props.submit}
+          returnKeyType="send"
+          submitBehavior="submit"
+          multiline
+          class="min-h-[42px] max-h-[120px] flex-1 px-3 py-2 text-[17px] text-[#14243b]"
+        />
+        <If when={running()}>
+          <Button
+            testID="chat.stop"
+            accessibilityLabel="停止回答"
+            disabled={pending()}
+            onPress={stop}
+            class="size-[42px] items-center justify-center rounded-full bg-[#14243b]"
+          >
+            <View class="size-4 rounded bg-white" />
+          </Button>
+        </If>
+        <If when={!running()}>
+          <Button
+            testID="chat.send"
+            accessibilityLabel="发送"
+            disabled={pending() || !draft().trim()}
+            onPress={props.submit}
+            class="size-[42px] items-center justify-center rounded-full bg-[#0864ed]
+              active:opacity-70 disabled:opacity-40"
+          >
+            <Image src={send} class="size-6" />
+          </Button>
+        </If>
+      </View>
+    </View>
+  );
+}
+
+function GenerationDot(props: { delay: number }) {
+  const motion = createMotion();
+  effect(() => {
+    if (reduceMotion()) {
+      motion.opacity.set(0.65);
+      return;
+    }
+    motion.opacity.set(0.28);
+    void motion.play({
+      duration: 1200,
+      delay: props.delay,
+      iterations: "infinite",
+      easing: "easeInOut",
+      keyframes: [
+        { offset: 0, opacity: 0.28, translateY: 0 },
+        { offset: 0.24, opacity: 0.9, translateY: -2 },
+        { offset: 0.54, opacity: 0.28, translateY: 0 },
+        { offset: 1, opacity: 0.28, translateY: 0 },
+      ],
+    });
+    return () => motion.reset();
+  });
+
+  return <View class="size-1 rounded-full bg-[#14243b]" style={motion.style} />;
+}
+
+function GenerationDots() {
+  return (
+    <View
+      testID="chat.dots"
+      accessibilityLabel="正在回答"
+      class="h-3 w-7 flex-row items-center justify-end gap-1"
+      style={{ verticalAlign: "middle" }}
+    >
+      <GenerationDot delay={0} />
+      <GenerationDot delay={160} />
+      <GenerationDot delay={320} />
+    </View>
+  );
+}
+
+export function Conversation(props: { client: () => ChatClient | undefined }) {
+  const chat = createConversation(props.client);
+  let scroll!: ScrollRef;
+
+  function showLatest() {
+    scroll?.scrollToEnd({ animated: false });
+  }
+
+  function submit() {
+    if (chat.pending() || chat.running() || !chat.draft().trim()) return;
+    void chat.send();
+    Keyboard.dismiss();
+  }
+
+  return (
+    <View class="flex-1">
+      <Scroll
+        ref={scroll}
+        onLayout={showLatest}
+        class="flex-1"
+        contentClass={chat.messages().length ? "" : "grow justify-center"}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
+        <View onLayout={showLatest} class="gap-8 px-5 py-6">
+          <If when={!chat.messages().length}>
+            <Text class="relative -top-[5px] text-center text-[23px] font-semibold text-[#14243b]">
+              我能帮你做什么
+            </Text>
+          </If>
+          <Each of={chat.messages()} key={(turn) => turn.runId}>
+            {(message) => (
+              <View class="gap-5">
+                <View
+                  class="max-w-[85%] self-end rounded-[22px] rounded-br-md
+                  bg-[#0864ed] px-4 py-3"
+                >
+                  <Text class="text-[17px] text-white" style={{ lineHeight: 25 }}>
+                    {message().user}
+                  </Text>
+                </View>
+                <View class="gap-3">
+                  <Text class="text-[17px] text-[#14243b]" style={{ lineHeight: 27 }}>
+                    {message().reply}
+                    <If when={message().status === ChatStatus.RUNNING}>
+                      <GenerationDots />
+                    </If>
+                  </Text>
+                  <If when={message().status === ChatStatus.STOPPED}>
+                    <Text class="text-sm text-[#69768a]">已停止</Text>
+                  </If>
+                  <If when={message().status === ChatStatus.FAILED}>
+                    <Text class="text-sm text-[#bb3939]">回答未完成，请重新发送。</Text>
+                  </If>
+                </View>
+              </View>
+            )}
+          </Each>
+        </View>
+      </Scroll>
+
+      {/* iOS 收键盘时可能回填上一条内容。发送后重新挂载输入框。 */}
+      <Each of={[chat.sent()]}>{() => <Composer chat={chat} submit={submit} />}</Each>
+    </View>
+  );
+}

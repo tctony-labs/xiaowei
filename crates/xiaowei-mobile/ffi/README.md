@@ -1,19 +1,6 @@
 # xiaowei-mobile-ffi
 
-[`xiaowei-mobile`](../README.md) 的语言绑定适配层。Dart、Swift 与 Kotlin 使用同一组 Rust 功能和资源 owner；本层只导出对象、转换边界类型和生成绑定，不直接组合 xw-api、持久化登录态或实现账号规则。
-
-## Flutter 绑定
-
-`flutter` feature 启用 `src/flutter.rs`，与 `flutter_rust_bridge` 2.13.0 生成的 Rust 和 Dart 代码一起供 [Flutter App](../../../mobile/README.md) 使用。账号请求和保存的会话使用现有服务器 proto，由 Rust 适配层编码和校验。Dart 接收操作结果、凭据检查点和连接事件，通过 `cancel`、`settle` 与 `shutdown` 管理操作和凭据交接。
-
-修改桥接接口后，使用项目固定的 Flutter SDK，确保 `cargo-expand` 和同版 `flutter_rust_bridge_codegen` 在 `PATH` 中。从仓库根生成：
-
-```sh
-cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
-sh mobile/tool/generate-bindings.sh
-```
-
-iOS 由 Xcode 链接对应目标的静态库。Android 由 Gradle 打包 `arm64-v8a`、`armeabi-v7a` 和 `x86_64` 的共享库。构建与运行步骤见 [Flutter 工程](../../../mobile/README.md#开发与构建)。
+[`xiaowei-mobile`](../README.md) 的语言绑定适配层。Swift 与 Kotlin 使用同一组 Rust 功能和资源 owner；本层只导出对象、转换边界类型和生成绑定，不直接组合 xw-api、持久化登录态或实现账号规则。
 
 ## 构建与生成
 
@@ -71,25 +58,6 @@ cargo build --locked -p xiaowei-mobile-ffi --lib --target aarch64-apple-ios-sim
 node crates/xiaowei-mobile/ffi/scripts/verify-ios.mjs
 ```
 
-该入口为真机与模拟器分别设置 SDKROOT 和测试用 iOS 15.0 deployment target，保证 Rust 的 C／汇编依赖与 Swift 使用一致的 SDK 和版本；Swift 严格并发检查及 linker warnings 均作为失败处理。此配置只用于库验收，不代替正式 App 的最低系统版本决定。SDK 构建的 Cargo 缓存按 deployment 版本隔离在 `target_directory/mobile-ios-cargo/<版本>/`，避免 15.0 库检查与 17.0 App 互用残留版本的增量对象。
+该入口为真机与模拟器分别设置 SDKROOT 和测试用 iOS 15.0 deployment target，保证 Rust 的 C／汇编依赖与 Swift 使用一致的 SDK 和版本；Swift 严格并发检查及 linker warnings 均作为失败处理。此配置只用于库验收，不代替正式 App 的最低系统版本决定。SDK 构建的 Cargo 缓存按 deployment 版本隔离在 `target_directory/mobile-ios-cargo/<版本>/`，避免不同版本复用增量对象。
 
-iOS App 的打包入口见下节。Android 接入时为目标 ABI 构建 `.so` 并验证 JNA 加载与平台生命周期。macOS 的 Kotlin/JVM 成功不表示 Android 已验收，静态库与 SDK 编译不表示移动 App 已完成真机验收。
-
-## iOS App 打包
-
-根 [ios/](../../../ios/README.md) 消费 Rust 静态 XCFramework 与同次生成的 Swift／C 绑定。App 开发先使用其准备入口，由 `ios/Config/Base.xcconfig` 传入最低系统版本：
-
-```sh
-node ios/scripts/prepare.mjs --configuration Debug
-```
-
-FFI 层也提供独立打包命令，必须显式指定 deployment target：
-
-```sh
-node crates/xiaowei-mobile/ffi/scripts/build-ios.mjs \
-  --deployment-target 17.0 --configuration Debug
-```
-
-支持 Debug／Release，输出到 Cargo metadata 的 target_directory 下的 `mobile-ios/<debug|release>/`，尊重 `CARGO_TARGET_DIR`。arm64 真机与 arm64 模拟器分别设置 SDKROOT 后构建，组合为不同平台的 `XiaoweiMobileFFI.xcframework`，不能用 lipo 混成同一平台。Headers 中保留生成的 C 头与标准 `module.modulemap`；Swift module 为 XiaoweiMobile。
-
-`build-ios` 与原 `verify-ios` 共用底层生成／SDK 构建规则。前者交付 App 原生产物，后者保留独立 iOS 15.0 库检查；两者均不能替代实际 App 安装与运行。iOS 工程、签名、设备 fixture 与运行验证见 [iOS 开发与验证](../../../ios/docs/development.md)。
+Android 接入时为目标 ABI 构建 `.so` 并验证 JNA 加载与平台生命周期。macOS 的 Kotlin/JVM 成功不表示 Android 已验收，静态库与 SDK 编译不表示移动 App 已完成真机验收。

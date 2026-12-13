@@ -1,0 +1,116 @@
+syntax = "proto3";
+
+package xiaowei.server;
+
+import "google/protobuf/empty.proto";
+
+// One in-memory conversation per authenticated account and Agent connection.
+service Assistant {
+  // Authenticated WebSocket only. Open or resume the caller's conversation.
+  // Cancel ends observation only. Reopen after loss and replace local state with the snapshot.
+  rpc Observe(google.protobuf.Empty) returns (stream ObserveResponse);
+
+  // Accept one input. Events can arrive before this acknowledgment.
+  rpc Send(SendRequest) returns (SendResponse);
+
+  // Interrupt only the specified run. Observe reports the final status.
+  rpc Stop(StopRequest) returns (StopResponse);
+}
+
+enum AssistantErrorCode {
+  ASSISTANT_ERROR_CODE_UNSPECIFIED = 0;
+  // Another run is active or the input ID was already used with different content.
+  ASSISTANT_ERROR_CODE_CONFLICT = 10200;
+}
+
+message SendRequest {
+  // Use the current snapshot's session ID. Other accounts and stale IDs cannot select a session.
+  string session_id = 1;
+  // Canonical UUIDv7. Reuse only with identical text on an explicit retry in the same session.
+  string input_id = 2;
+  // Nonblank UTF-8, up to 64 KiB. HTTP also applies its request body limit.
+  string text = 3;
+}
+
+message SendResponse {
+  int32 code = 1;
+  string msg = 2;
+  SendResult data = 3;
+}
+
+message SendResult {
+  string run_id = 1;
+  string input_id = 2;
+}
+
+message StopRequest {
+  string session_id = 1;
+  string run_id = 2;
+}
+
+message StopResponse {
+  int32 code = 1;
+  string msg = 2;
+  StopResult data = 3;
+}
+
+message StopResult {
+  bool found = 1;
+  // True only if cancellation was requested. A completed run cannot be stopped.
+  bool cancellation_requested = 2;
+}
+
+message ObserveResponse {
+  int32 code = 1;
+  string msg = 2;
+  // A nonzero business code ends observation without data.
+  ConversationUpdate data = 3;
+}
+
+message ConversationUpdate {
+  string session_id = 1;
+  oneof update {
+    // Always first. Recent runs, oldest first, including the active run if any.
+    ConversationSnapshot snapshot = 2;
+    // Upsert by run_id on start and completion. Terminal state includes partial replies.
+    ConversationRun run = 3;
+    // Upsert by run_id and item_id. Completed text replaces accumulated deltas.
+    ConversationItem item = 4;
+    // Append to the indicated assistant item in delivery order.
+    ConversationDelta delta = 5;
+  }
+}
+
+message ConversationSnapshot {
+  repeated ConversationRun runs = 1;
+}
+
+enum ConversationStatus {
+  CONVERSATION_STATUS_UNSPECIFIED = 0;
+  CONVERSATION_STATUS_IN_PROGRESS = 1;
+  CONVERSATION_STATUS_COMPLETED = 2;
+  CONVERSATION_STATUS_FAILED = 3;
+  CONVERSATION_STATUS_INTERRUPTED = 4;
+}
+
+message ConversationRun {
+  string run_id = 1;
+  string input_id = 2;
+  ConversationStatus status = 3;
+  repeated ConversationItem items = 4;
+}
+
+message ConversationItem {
+  string run_id = 1;
+  string item_id = 2;
+  oneof content {
+    string user_text = 3;
+    string assistant_text = 4;
+  }
+}
+
+message ConversationDelta {
+  string run_id = 1;
+  string item_id = 2;
+  string text = 3;
+}

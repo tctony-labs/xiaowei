@@ -1,3 +1,0 @@
-#include "Generated.xcconfig"
-#include "Rust.xcconfig"
-#include? "Local.xcconfig"

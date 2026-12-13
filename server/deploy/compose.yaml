@@ -1,21 +1,101 @@
-# Development dependency services. Go runs on the host.
+# Standalone production configuration. Copy to the deployment root as compose.yaml.
 services:
+  server:
+    image: ghcr.nju.edu.cn/tctony-labs/xiaowei-server@sha256:REPLACE_WITH_PUBLISHED_DIGEST
+    command: ["--config", "/etc/xiaowei/server.yaml"]
+    volumes:
+      - gateway:/run/xiaowei
+      - type: bind
+        source: ./config/server.yaml
+        target: /etc/xiaowei/server.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./config/.env
+        target: /etc/xiaowei/.env
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:10001:10001"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/xiaowei-healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  agent:
+    image: ghcr.nju.edu.cn/tctony-labs/xiaowei-server-agent@sha256:REPLACE_WITH_AGENT_DIGEST
+    init: true
+    network_mode: none
+    depends_on:
+      server:
+        condition: service_healthy
+    volumes:
+      - gateway:/run/xiaowei:ro
+    environment:
+      XIAOWEI_AGENT_READY_FILE: /tmp/connected
+    tmpfs:
+      - /tmp:uid=65532,gid=65532,mode=0700,size=1m
+    healthcheck:
+      test: ["CMD", "/xiaowei-server-agent", "--healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   db:
     image: postgres:17.9-bookworm
-    ports:
-      - "127.0.0.1:5432:5432"
     environment:
-      POSTGRES_DB: ${XIAOWEI_DATABASE_NAME-xiaowei}
-      POSTGRES_USER: ${XIAOWEI_DATABASE_USER-xiaowei}
-      POSTGRES_PASSWORD: ${XIAOWEI_DATABASE_PASSWORD:?Set XIAOWEI_DATABASE_PASSWORD in server/config/.env}
+      POSTGRES_DB: xiaowei
+      POSTGRES_USER: xiaowei
+      # Set before initializing the database. Match database.password in config/server.yaml.
+      POSTGRES_PASSWORD: ""
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ./data/postgres:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 2s
       timeout: 5s
       retries: 15
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
-  postgres_data:
+  gateway:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=65532,gid=65532,mode=0700,size=1m

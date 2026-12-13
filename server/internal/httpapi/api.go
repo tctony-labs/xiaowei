@@ -28,6 +28,8 @@ type apiHandler func(context.Context, proto.Message, apiCall) (proto.Message, er
 type apiRegistration struct {
 	method  protoreflect.MethodDescriptor
 	handler apiHandler
+	stream  func(context.Context, proto.Message, apiCall) (ws.Source, error)
+	policy  ws.StreamPolicy
 	before  func(apiCall) *apiError
 	probe   bool
 }
@@ -85,43 +87,57 @@ func NewAPI(checkDatabase func(context.Context) error, service *auth.Service,
 
 func newAPI(a *authAPI, registrations []apiRegistration) (*API, error) {
 	api := &API{auth: a, methods: map[string]*apiMethod{}}
+	if err := api.register(registrations); err != nil {
+		return nil, err
+	}
+	return api, nil
+}
+
+func (api *API) register(registrations []apiRegistration) error {
 	for _, registration := range registrations {
 		method := registration.method
-		if method == nil || registration.handler == nil ||
-			method.IsStreamingClient() || method.IsStreamingServer() {
-			return nil, fmt.Errorf("invalid server API registration")
+		if method == nil || method.IsStreamingClient() {
+			return fmt.Errorf("invalid server API registration")
+		}
+		hasStream := registration.stream != nil
+		hasUnary := registration.handler != nil
+		if hasStream == hasUnary || hasStream != method.IsStreamingServer() {
+			return fmt.Errorf("handler kind mismatch: %s", method.FullName())
 		}
 		service := string(method.Parent().FullName())
 		const prefix = "xiaowei.server."
 		if !strings.HasPrefix(service, prefix) || len(service) == len(prefix) {
-			return nil, fmt.Errorf("invalid server API metadata: %s", method.FullName())
+			return fmt.Errorf("invalid server API metadata: %s", method.FullName())
 		}
 		options := proto.GetExtension(method.Options(), pb.E_Api).(*pb.ApiMethodOptions)
+		if method.IsStreamingServer() && options.GetNoLogin() {
+			return fmt.Errorf("stream requires authentication: %s", method.FullName())
+		}
 		id := strings.TrimPrefix(service, prefix) + "/" + string(method.Name())
 		if api.methods["/api/"+id] != nil {
-			return nil, fmt.Errorf("duplicate server API route: %s", id)
+			return fmt.Errorf("duplicate server API route: %s", id)
 		}
 		input, err := protoregistry.GlobalTypes.FindMessageByName(method.Input().FullName())
 		if err != nil {
-			return nil, err
+			return err
 		}
 		output, err := protoregistry.GlobalTypes.FindMessageByName(method.Output().FullName())
 		if err != nil {
-			return nil, err
+			return err
 		}
 		fields := method.Output().Fields()
 		if fields.ByName("code") == nil || fields.ByName("code").Kind() != protoreflect.Int32Kind ||
 			fields.ByName("msg") == nil || fields.ByName("msg").Kind() != protoreflect.StringKind ||
 			fields.ByName("data") == nil ||
 			fields.ByName("data").Kind() != protoreflect.MessageKind {
-			return nil, fmt.Errorf("invalid server API response: %s", method.FullName())
+			return fmt.Errorf("invalid server API response: %s", method.FullName())
 		}
 		entry := &apiMethod{registration, id,
 			!options.GetNoLogin(), input, output}
 		api.methods["/api/"+id] = entry
 		api.ordered = append(api.ordered, entry)
 	}
-	return api, nil
+	return nil
 }
 
 func (m *apiMethod) invoke(

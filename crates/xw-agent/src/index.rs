@@ -382,6 +382,22 @@ impl AgentService {
             .read_item_content(request)
     }
 
+    /// Scope the host to this submission. Only an accepted run retains it after the RPC.
+    pub async fn start_run_with_host(
+        &self,
+        request: StartRunRequest,
+        source: InputSource,
+        host: Arc<dyn AgentHost>,
+    ) -> Result<StartRunResponse, AgentError> {
+        let mut scoped = self.dispatch_handle();
+        scoped.generation = Arc::new(crate::host::HostGeneration(
+            host.clone(),
+            Some(self.attachments.clone()),
+        ));
+        scoped.host = host;
+        scoped.start_run(request, source).await
+    }
+
     pub async fn start_run(
         &self,
         request: StartRunRequest,
