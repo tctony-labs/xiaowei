@@ -21,8 +21,8 @@ func TestBootstrapAdminHTTPAndRestart(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	password := "  p$ss#word  "
-	t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN_EMAIL", " Admin@Example.com ")
-	t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN_PASSWORD", password)
+	t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN__EMAIL", " Admin@Example.com ")
+	t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN__PASSWORD", password)
 	stop := startAuthServer(t, fixture)
 
 	var role, hash string
@@ -43,8 +43,8 @@ func TestBootstrapAdminHTTPAndRestart(t *testing.T) {
 	stop()
 
 	// Changed initialization settings must not create a second account or replace the original password.
-	t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN_EMAIL", "other@example.com")
-	t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN_PASSWORD", "changed-password")
+	t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN__EMAIL", "other@example.com")
+	t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN__PASSWORD", "changed-password")
 	stop = startAuthServer(t, fixture)
 	var count int
 	if err := fixture.pool.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&count); err != nil || count != 1 {
@@ -62,8 +62,8 @@ func TestBootstrapAdminHTTPAndRestart(t *testing.T) {
 		passwordRequest("admin@example.com", "changed-password", testDeviceID(t))), 200, 10100, nil)
 	stop()
 
-	t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN_EMAIL", "")
-	t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN_PASSWORD", "")
+	t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN__EMAIL", "")
+	t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN__PASSWORD", "")
 	stop = startAuthServer(t, fixture)
 	defer stop()
 	login = new(pb.LoginResponse)
@@ -97,8 +97,8 @@ func TestBootstrapAdminStartupRejectsInvalidCredentials(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newAuthFixture(t)
-			t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN_EMAIL", tc.email)
-			t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN_PASSWORD", tc.password)
+			t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN__EMAIL", tc.email)
+			t.Setenv("XIAOWEI_BOOTSTRAP_ADMIN__PASSWORD", tc.password)
 			err := serve(context.Background(), fixture.configPath)
 			if err == nil || strings.Contains(err.Error(), tc.email) || strings.Contains(err.Error(), tc.password) {
 				t.Fatal("invalid initialization did not fail safely before serving HTTP")

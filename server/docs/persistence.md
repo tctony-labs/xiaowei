@@ -6,21 +6,42 @@ Go 服务端使用 PostgreSQL 保存用户、邮箱身份、设备和会话。�
 
 默认读取当前工作目录下的 `config/server.yaml`；`just server` 在 `server/` 中运行。`--config` 可以指定其他 YAML 路径，其同目录的 `.env` 随之切换，不另从 cwd 查找。
 
-优先级为 **内置默认值 < YAML < YAML 同目录的可选 .env < 外部进程 env**。只允许代码明确登记的环境变量覆盖，不自动开放所有字段。显式空 env 同样覆盖低优先级值，并按字段规则校验，不因其为空回退。`.env` 由 godotenv 读取，不修改进程环境；缺失文件允许继续，不可读或解析失败则报错，不回显秘密。
+本地和生产使用同一优先级，**进程环境变量 > YAML 同目录的 `.env` > YAML > 内置默认值**。Go 自行读取两个文件，缺少 `.env` 时仍可启动。生产 Compose 只读挂载两份文件，部署镜像、端口及数据库初始化参数单独维护在 [compose.yaml](../deploy/compose.yaml) 中。宿主机进程的环境变量需要显式传入容器才会生效。
 
-YAML 必须存在且只能包含一个 document；未知字段、重复键和错误类型均拒绝启动。配置仅在启动时读取，不做变量插值或热更新。数据库密码原样保留；与 Compose 共用的密码含 `$` 或 `#` 时使用单引号，保证两种读取方式按字面量处理。
+YAML 必须存在且只能包含一个文档。未知字段、重复键、错误类型和无法读取或解析的配置文件都会导致启动失败。配置只在启动时加载。Go 通过 godotenv 解析 `.env`，不修改进程环境。密码含 `$` 或 `#` 时在 `.env` 使用单引号。
+
+### KeyPath 覆盖
+
+Go 按结构体的 YAML 字段名推导键名，前缀为 `XIAOWEI_`，路径各段转大写并以双下划线分隔。段内保留单下划线。例如 `auth.rate_limit.login_ip.limit` 对应 `XIAOWEI_AUTH__RATE_LIMIT__LOGIN_IP__LIMIT`。进程和 `.env` 用同一套键名，YAML 省略的字段也能覆盖。使用该前缀和双下划线的未知路径会导致启动失败。
+
+- 标量按目标类型解析。显式空值覆盖低优先级值，必填字符串和数值仍须通过校验。
+- 标量数组用逗号分隔并整体替换，忽略每项首尾空白。空值清空列表，中间或末尾的空项无效。包含逗号的元素需在 YAML 中填写。对象数组、嵌套数组及下标路径不支持环境变量覆盖。
+
+```dotenv
+XIAOWEI_SERVER__TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
+XIAOWEI_AUTH__RATE_LIMIT__LOGIN_IP__WINDOW=2m
+XIAOWEI_LLM__MAX_TOKENS=2048
+```
+
+最后一项仅在已准备好其余 [LLM 配置](../agent/README.md#模型配置)时使用，单独设置也会启用模型校验。
+
+### 从旧配置升级
+
+已存在的本地文件不会被启动器重写。旧的单下划线覆盖名不再生效，升级前对照[环境变量模板](../config/.env.example)修改键名，保留原值。例如 `XIAOWEI_LISTEN_ADDR` 改为 `XIAOWEI_SERVER__LISTEN_ADDR`，`XIAOWEI_DATABASE_PASSWORD` 改为 `XIAOWEI_DATABASE__PASSWORD`。移除 YAML 中的 `llm.model_ref`。Rust 进程独立使用的 `XIAOWEI_AGENT_SOCKET` 保持不变。生产还需执行[部署迁移](deployment.md#升级与回滚)。
+
+### 监听与数据库
 
 | YAML 字段 | env 覆盖 | 默认值／要求 |
 | --- | --- | --- |
-| `server.listen_addr` | `XIAOWEI_LISTEN_ADDR` | `127.0.0.1:10001`；有效 host:port，端口 1–65535 |
-| `database.host` | `XIAOWEI_DATABASE_HOST` | 必填 |
-| `database.port` | `XIAOWEI_DATABASE_PORT` | 5432；端口 1–65535 |
-| `database.name` | `XIAOWEI_DATABASE_NAME` | 必填 |
-| `database.user` | `XIAOWEI_DATABASE_USER` | 必填 |
-| `database.password` | `XIAOWEI_DATABASE_PASSWORD` | 必填，不裁剪空白 |
-| `database.ssl_mode` | `XIAOWEI_DATABASE_SSL_MODE` | `verify-full`；只支持 `verify-full`／`disable` |
+| `server.listen_addr` | `XIAOWEI_SERVER__LISTEN_ADDR` | `127.0.0.1:10001`；有效 host:port，端口 1–65535 |
+| `database.host` | `XIAOWEI_DATABASE__HOST` | 必填 |
+| `database.port` | `XIAOWEI_DATABASE__PORT` | 5432；端口 1–65535 |
+| `database.name` | `XIAOWEI_DATABASE__NAME` | 必填 |
+| `database.user` | `XIAOWEI_DATABASE__USER` | 必填 |
+| `database.password` | `XIAOWEI_DATABASE__PASSWORD` | 必填，不裁剪空白 |
+| `database.ssl_mode` | `XIAOWEI_DATABASE__SSL_MODE` | `verify-full`；只支持 `verify-full`／`disable` |
 
-认证有效期见 [会话与续期](authentication.md#会话与续期)，限流字段见 [限流配置](rate-limiting.md#配置)，可信代理见 [可信反向代理](deployment.md#可信反向代理)。初始化凭据只接受环境变量，不属于 YAML schema，具体规则见 [首次管理员初始化](authentication.md#首次管理员初始化)。完整示例维护在 [YAML 模板](../config/server.example.yaml) 和 [环境变量模板](../config/.env.example)。
+认证有效期见 [会话与续期](authentication.md#会话与续期)，限流字段见 [限流配置](rate-limiting.md#配置)，可信代理见 [可信反向代理](deployment.md#可信反向代理)。初始化凭据见 [首次管理员初始化](authentication.md#首次管理员初始化)。完整示例维护在 [YAML 模板](../config/server.example.yaml) 和 [环境变量模板](../config/.env.example)。
 
 服务端入口清除相关 libpq `PG*` 环境变量，数据库连接使用上述统一配置，不从环境中的其他数据库账号、passfile 或 TLS 参数补充配置。`verify-full` 使用系统信任根、校验服务器名，最低 TLS 1.2；本地开发和同机私有 Compose 网络的模板显式使用 `disable`。
 

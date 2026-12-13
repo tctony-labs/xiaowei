@@ -149,7 +149,7 @@ func checkCall(t *testing.T, ctx context.Context, calls <-chan pending,
 	select {
 	case p := <-calls:
 		if p.grant.Account != account || p.grant.SessionID != id ||
-			p.grant.InputID != input || p.grant.ModelRef != llm.TestModelRef {
+			p.grant.InputID != input || p.grant.ModelRef != llm.DefaultModelRef {
 			t.Fatal("generation received the wrong grant")
 		}
 		return p
@@ -356,7 +356,7 @@ func connectFakeAgent(
 					return proto.Marshal(&agent.CreateSessionResponse{
 						Session: &agent.AgentSession{
 							SessionId:    "session-1",
-							Config:       &agent.AgentModelConfig{ModelRef: llm.TestModelRef},
+							Config:       &agent.AgentModelConfig{ModelRef: llm.DefaultModelRef},
 							ModelName:    "Test Text",
 							ProviderName: "test",
 						},
@@ -419,7 +419,7 @@ func openGenerate(
 	ctx context.Context, peer *gw.Peer, route *pb.Route, ref []byte,
 ) error {
 	payload, err := proto.Marshal(&model.GenerateRequest{
-		ModelRef: llm.TestModelRef,
+		ModelRef: llm.DefaultModelRef,
 		Messages: []*model.ChatMessage{{
 			Message: &model.ChatMessage_User{
 				User: &model.UserMessage{

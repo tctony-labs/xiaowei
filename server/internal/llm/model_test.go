@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,23 @@ import (
 	"github.com/tctony-labs/xiaowei/server/internal/config"
 	"google.golang.org/protobuf/proto"
 )
+
+func TestMissingModelWarnsAtInitialization(t *testing.T) {
+	var logs strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	model, err := NewModel(t.Context(), nil)
+	if err != nil || model.Info.ProviderName != "test" {
+		t.Fatal("expected the built-in test model", err)
+	}
+	for _, text := range []string{"level=WARN", "llm is not configured", "built-in fake model"} {
+		if !strings.Contains(logs.String(), text) {
+			t.Fatalf("missing startup warning %q in %s", text, logs.String())
+		}
+	}
+}
 
 type protocol struct {
 	api, path, header, auth string
@@ -105,13 +123,16 @@ func TestProtocolStreams(t *testing.T) {
 			defer cancel()
 			model, err := NewModel(ctx, &config.LLM{
 				API: p.api, BaseURL: upstream.URL + "/v1", APIKey: "fixture-key",
-				ModelID: "fixture", ModelRef: "local", MaxTokens: 256, ContextWindow: 32768,
+				ModelID: "fixture", MaxTokens: 256, ContextWindow: 32768,
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
+			if model.Info.ModelRef != "default" {
+				t.Fatal("unexpected server model reference")
+			}
 			req := &pb.GenerateRequest{
-				ModelRef: "local", SystemPrompt: "instructions", UserText: "question",
+				ModelRef: model.Info.ModelRef, SystemPrompt: "instructions", UserText: "question",
 				Options: &pb.GenerationOptions{SessionId: proto.String("private-id")},
 			}
 			for _, success := range []bool{true, false} {

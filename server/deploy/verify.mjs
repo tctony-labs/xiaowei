@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -36,8 +37,6 @@ const composeArgs = [
   project,
   "--project-directory",
   root,
-  "--env-file",
-  join(root, "config/.env"),
   "--file",
   join(root, "compose.yaml"),
 ];
@@ -88,29 +87,30 @@ function stage(message) {
 }
 
 try {
-  mkdirSync(join(root, "config"));
+  mkdirSync(join(root, "config"), { mode: 0o700 });
   mkdirSync(join(root, "data"));
-  copyFileSync(join(source, "compose.xiaowei.yaml"), join(root, "compose.yaml"));
-  copyFileSync(join(source, "server.example.yaml"), join(root, "config/server.yaml"));
   const databasePassword = `${randomBytes(24).toString("base64url")}$#`;
   const password = "Delivery $test#pass";
   const email = "deployment-test@example.invalid";
-  const databaseEnv = [
-    `XIAOWEI_SERVER_IMAGE=${image}`,
-    `XIAOWEI_DATABASE_PASSWORD='${databasePassword}'`,
-    "XIAOWEI_DATABASE_NAME=xiaowei",
-    "XIAOWEI_DATABASE_USER=xiaowei",
-    "XIAOWEI_SERVER_PORT=0",
-  ];
+  const escaped = databasePassword.replaceAll("$", () => "$$");
+  const deployment = readFileSync(join(source, "compose.yaml"), "utf8")
+    .replace(/image: .*REPLACE_WITH_PUBLISHED_DIGEST/, `image: ${image}`)
+    .replace("127.0.0.1:10001:10001", "127.0.0.1:0:10001")
+    .replace('POSTGRES_PASSWORD: ""', () => `POSTGRES_PASSWORD: '${escaped}'`);
+  writeFileSync(join(root, "compose.yaml"), deployment, { mode: 0o600 });
+  const yaml = readFileSync(join(source, "server.example.yaml"), "utf8").replace(
+    'password: ""',
+    () => `password: '${databasePassword}'`,
+  );
+  writeFileSync(join(root, "config/server.yaml"), yaml);
   writeFileSync(
     join(root, "config/.env"),
-    `${[
-      ...databaseEnv,
-      `XIAOWEI_BOOTSTRAP_ADMIN_EMAIL=${email}`,
-      `XIAOWEI_BOOTSTRAP_ADMIN_PASSWORD='${password}'`,
-    ].join("\n")}\n`,
-    { mode: 0o600 },
+    `XIAOWEI_BOOTSTRAP_ADMIN__EMAIL=${email}\nXIAOWEI_BOOTSTRAP_ADMIN__PASSWORD='${password}'\n`,
   );
+  // The test uses a private host directory with individual read-only file mounts.
+  for (const file of ["server.yaml", ".env"]) {
+    chmodSync(join(root, "config", file), 0o644);
+  }
 
   const config = JSON.parse(compose(["config", "--format", "json"]).toString());
   assert.ok(
@@ -118,6 +118,8 @@ try {
     "Production PostgreSQL must not publish a host port",
   );
   assert.equal(config.services.server.ports[0].host_ip, "127.0.0.1");
+  assert.ok(!config.services.server.environment);
+  assert.ok(!JSON.stringify(config).includes(email));
   const checkArgs = [
     "run",
     "--rm",
@@ -140,8 +142,12 @@ try {
   await request("/api/Health/Ready");
 
   const serverID = compose(["ps", "--quiet", "server"]).toString().trim();
+  const dbID = compose(["ps", "--quiet", "db"]).toString().trim();
+  const db = JSON.parse(docker(["inspect", dbID]).toString())[0];
+  assert.ok(db.Config.Env.includes(`POSTGRES_PASSWORD=${databasePassword}`));
   const inspection = JSON.parse(docker(["inspect", serverID]).toString())[0];
   assert.equal(inspection.Config.User, "65532");
+  assert.ok(!inspection.Config.Env.some((pair) => pair.startsWith("XIAOWEI_")));
   assert.equal(inspection.HostConfig.ReadonlyRootfs, true);
   const deviceID = randomUUID();
   const loginBody = {
@@ -165,7 +171,7 @@ try {
     "--no-deps",
     "-T",
     "-e",
-    "XIAOWEI_AUTH_ACCESS_TOKEN_TTL=secret-invalid-duration",
+    "XIAOWEI_AUTH__ACCESS_TOKEN_TTL=secret-invalid-duration",
     "server",
     "--check-config",
     "--config",
@@ -175,7 +181,7 @@ try {
     () => compose(invalidCheck),
     (error) => {
       const output = `${error.stdout}${error.stderr}`;
-      assert.ok(output.includes("XIAOWEI_AUTH_ACCESS_TOKEN_TTL"));
+      assert.ok(output.includes("XIAOWEI_AUTH__ACCESS_TOKEN_TTL"));
       assert.ok(!output.includes("secret-invalid-duration"));
       return error.status !== 0;
     },
@@ -184,7 +190,7 @@ try {
   await request("/api/Auth/GetCurrentUser", { token: credentials.tokens.access_token });
   stage("Failed candidate configuration leaves the old server and session running");
 
-  writeFileSync(join(root, "config/.env"), `${databaseEnv.join("\n")}\n`, { mode: 0o600 });
+  writeFileSync(join(root, "config/.env"), "");
   compose([
     "up",
     "--detach",
@@ -324,7 +330,7 @@ try {
   renameSync(join(root, "config"), join(restoredDir, "replaced-config"));
   execFileSync("cp", ["-pR", join(restoredDir, "config"), join(root, "config")]);
   assert.equal(statSync(join(root, "config/server.yaml")).mode & 0o777, 0o644);
-  assert.equal(statSync(join(root, "config/.env")).mode & 0o777, 0o600);
+  assert.equal(statSync(join(root, "config/.env")).mode & 0o777, 0o644);
   copyFileSync(join(restoredDir, "release.txt"), join(root, "release.txt"));
   compose(["up", "--detach", "--no-deps", "--wait", "--wait-timeout", "120", "server"]);
   address = `http://${compose(["port", "server", "10001"]).toString().trim()}`;

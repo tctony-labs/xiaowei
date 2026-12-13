@@ -126,12 +126,17 @@ database:
 		t.Fatal(err)
 	}
 	for key, value := range map[string]string{
-		"XIAOWEI_LISTEN_ADDR": address, "XIAOWEI_DATABASE_HOST": cfg.Host,
-		"XIAOWEI_DATABASE_PORT": strconv.Itoa(int(cfg.Port)), "XIAOWEI_DATABASE_NAME": name,
-		"XIAOWEI_DATABASE_USER": cfg.User, "XIAOWEI_DATABASE_PASSWORD": cfg.Password,
-		"XIAOWEI_DATABASE_SSL_MODE":     "disable",
-		"XIAOWEI_AUTH_ACCESS_TOKEN_TTL": "2h", "XIAOWEI_AUTH_REFRESH_TOKEN_TTL": "720h",
-		"XIAOWEI_BOOTSTRAP_ADMIN_EMAIL": "", "XIAOWEI_BOOTSTRAP_ADMIN_PASSWORD": "",
+		"XIAOWEI_SERVER__LISTEN_ADDR":       address,
+		"XIAOWEI_DATABASE__HOST":            cfg.Host,
+		"XIAOWEI_DATABASE__PORT":            strconv.Itoa(int(cfg.Port)),
+		"XIAOWEI_DATABASE__NAME":            name,
+		"XIAOWEI_DATABASE__USER":            cfg.User,
+		"XIAOWEI_DATABASE__PASSWORD":        cfg.Password,
+		"XIAOWEI_DATABASE__SSL_MODE":        "disable",
+		"XIAOWEI_AUTH__ACCESS_TOKEN_TTL":    "2h",
+		"XIAOWEI_AUTH__REFRESH_TOKEN_TTL":   "720h",
+		"XIAOWEI_BOOTSTRAP_ADMIN__EMAIL":    "",
+		"XIAOWEI_BOOTSTRAP_ADMIN__PASSWORD": "",
 	} {
 		t.Setenv(key, value)
 	}
@@ -605,10 +610,10 @@ func TestDeviceReloginAndRejectedBindingHTTP(t *testing.T) {
 
 func TestConfiguredRateLimitsHTTP(t *testing.T) {
 	fixture := newAuthFixture(t)
-	t.Setenv("XIAOWEI_SERVER_RATE_LIMIT_IP_LIMIT", "3")
-	t.Setenv("XIAOWEI_SERVER_RATE_LIMIT_IP_WINDOW", "5m")
-	t.Setenv("XIAOWEI_AUTH_RATE_LIMIT_LOGIN_EMAIL_IP_LIMIT", "1")
-	t.Setenv("XIAOWEI_AUTH_RATE_LIMIT_LOGIN_EMAIL_IP_WINDOW", "10m")
+	t.Setenv("XIAOWEI_SERVER__RATE_LIMIT__IP__LIMIT", "3")
+	t.Setenv("XIAOWEI_SERVER__RATE_LIMIT__IP__WINDOW", "5m")
+	t.Setenv("XIAOWEI_AUTH__RATE_LIMIT__LOGIN_EMAIL_IP__LIMIT", "1")
+	t.Setenv("XIAOWEI_AUTH__RATE_LIMIT__LOGIN_EMAIL_IP__WINDOW", "10m")
 	stop := startAuthServer(t, fixture)
 	defer stop()
 

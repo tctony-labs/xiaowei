@@ -150,7 +150,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p bundle/config
-          cp server/deploy/compose.xiaowei.yaml bundle/compose.yaml
+          cp server/deploy/compose.yaml bundle/compose.yaml
           cp server/deploy/server.example.yaml bundle/config/server.example.yaml
           cp server/deploy/.env.example bundle/config/.env.example
           cp server/deploy/nginx.example.conf bundle/nginx.example.conf

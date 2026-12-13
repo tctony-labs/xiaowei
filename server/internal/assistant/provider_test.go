@@ -60,7 +60,7 @@ func TestProviderFailureAndStop(t *testing.T) {
 			t.Cleanup(cancel)
 			model, err := llm.NewModel(ctx, &config.LLM{
 				API: config.ChatCompletions, BaseURL: upstream.URL + "/v1", APIKey: "test",
-				ModelID: "example", ModelRef: "default", ContextWindow: 32768, MaxTokens: 1024,
+				ModelID: "example", ContextWindow: 32768, MaxTokens: 1024,
 			})
 			if err != nil {
 				t.Fatal(err)

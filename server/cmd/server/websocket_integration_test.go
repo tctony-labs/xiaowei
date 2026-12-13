@@ -222,7 +222,7 @@ func TestWebSocketDatabaseFailureDoesNotAuthorizeRequests(t *testing.T) {
 
 func TestWebSocketLogoutReturnsSuccessBeforeSessionConnectionsClose(t *testing.T) {
 	fixture := newAuthFixture(t)
-	t.Setenv("XIAOWEI_AUTH_RATE_LIMIT_LOGIN_EMAIL_IP_LIMIT", "20")
+	t.Setenv("XIAOWEI_AUTH__RATE_LIMIT__LOGIN_EMAIL_IP__LIMIT", "20")
 	startAuthServer(t, fixture)
 	other := loginFixture(t, fixture)
 	otherSocket, otherGeneration := wsLogin(t, fixture, other.Tokens.AccessToken)

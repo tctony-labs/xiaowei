@@ -2,7 +2,9 @@
 
 独立 Rust 二进制。使用 [xw-agent](../../crates/xw-agent/README.md) 管理内存会话，通过 [xw-agent-llm](../../crates/xw-agent-llm/README.md) 反向调用 Go 模型服务。没有桌面端或 napi 依赖。
 
-本地运行使用 [`just server`](../README.md#本地开发)，启动器自动分配 socket。单独启动 Go 时，只有在配置 `server.agent_socket` 或 `XIAOWEI_AGENT_SOCKET` 时才监听。路径必须为绝对路径，父目录由宿主提前创建，只允许两个服务访问。Rust 从进程环境读取 `XIAOWEI_AGENT_SOCKET`，默认连接 `/run/xiaowei/gateway.sock`。Go 只接纳一个活跃连接，Rust 断开后退避重连。每条连接拥有独立的内存会话，断开后未完成请求不重放。
+本地运行使用 [`just server`](../README.md#本地开发)，启动器自动分配 socket。单独启动 Go 时，只有在配置 `server.agent_socket` 或 `XIAOWEI_SERVER__AGENT_SOCKET` 时才监听。路径必须为绝对路径，父目录由宿主提前创建，只允许两个服务访问。Rust 从进程环境读取 `XIAOWEI_AGENT_SOCKET`，默认连接 `/run/xiaowei/gateway.sock`。Go 只接纳一个活跃连接，Rust 断开后退避重连。每条连接拥有独立的内存会话，断开后未完成请求不重放。
+
+断开后，Agent 等待 100 毫秒再连接。每次失败后等待时间翻倍，最多 5 秒。短暂重启只记录断开和连接成功。断开 5 秒后若仍无法连接 socket，下一次失败会记录原因和重试间隔，此后每 30 秒最多提醒一次。首次启动就无法连接时立即提醒。握手超时和协议错误单独记录。
 
 Go 的 [assistant](../internal/assistant/chat.go) 提供创建、观察、发送、停止四个内部操作。调用方传入可信账号 ID，Go 检查会话归属。Rust 只接收文本，不注册工具。会话订阅先给出快照，随后推送增量和终态。取消订阅不会停止生成，显式停止指定会话和轮次，结果以 `RunCompleted` 为准。
 
@@ -16,7 +18,9 @@ Go 的 [assistant](../internal/assistant/chat.go) 提供创建、观察、发送
 
 ## 模型配置
 
-在 Go 的 [server.yaml 模板](../config/server.example.yaml) 中启用顶层 `llm`，每次启动选择一个文本模型。`model_ref` 是会话和授权使用的本地引用，`model_id` 是上游模型名。按模型能力填写 `context_window` 和 `max_tokens`。仅在 `env_key` 填写环境变量名，密钥由 Go 从进程环境或同目录的 `.env` 读取。未配置 `llm` 时沿用测试模型。已配置但缺少密钥时启动失败。
+在 Go 的 [server.yaml 模板](../config/server.example.yaml) 中启用顶层 `llm`，填写一个文本模型的 `api`、`base_url`、上游模型名 `model_id`、`context_window` 和 `max_tokens`。Go 创建会话时固定传入 `model_ref = "default"`。Rust 在 `GetModelInfo` 和 `Generate` 中回传该引用。App 不传模型参数，模型密钥只在 Go 端使用。
+
+本地可将 `llm.env_key` 设为已有的密钥变量名，Go 先查进程环境，再查同目录的 `.env`。生产可直接填写 `llm.api_key`。两项并存时，先按[配置优先级](../docs/persistence.md#配置加载)合并字段，再使用 `env_key` 指向的非空密钥，否则回退到 `api_key`。未配置 `llm` 时使用内置测试模型。启用模型后若缺少密钥或其他必填项，启动失败。
 
 | `api` | 协议 | 当 `base_url` 以 `/v1` 结尾时的请求路径 |
 |---|---|---|

@@ -19,20 +19,22 @@ import (
 	"github.com/tctony-labs/xiaowei/server/internal/config"
 )
 
+const DefaultModelRef = "default"
+
 type chatStream func(context.Context, *sdk.Request) iter.Seq2[sdk.Event, error]
 
 func NewModel(ctx context.Context, cfg *config.LLM) (Model, error) {
 	if cfg == nil {
-		slog.Info("Agent using test model")
+		slog.Warn("llm is not configured, using built-in fake model without upstream requests")
 		return TestModel(), nil
 	}
 	stream, err := newStream(ctx, *cfg)
 	if err != nil {
 		return Model{}, errors.New("cannot initialize model provider")
 	}
-	slog.Info("Agent model initialized", "api", cfg.API, "model_ref", cfg.ModelRef)
+	slog.Info("Agent model initialized", "api", cfg.API, "model_ref", DefaultModelRef)
 	return textModel(cfg.API, &pb.ModelInfo{
-		ModelRef: cfg.ModelRef, ProviderName: cfg.API, Name: cfg.ModelID,
+		ModelRef: DefaultModelRef, ProviderName: cfg.API, Name: cfg.ModelID,
 		Input:         []pb.ModelInput{pb.ModelInput_MODEL_INPUT_TEXT},
 		ContextWindow: float64(cfg.ContextWindow), MaxTokens: float64(cfg.MaxTokens),
 	}, stream), nil

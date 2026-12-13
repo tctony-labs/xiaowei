@@ -1,14 +1,26 @@
-# Credentials are supplied by config/.env in the deployment root.
 server:
   listen_addr: "0.0.0.0:10001"
+  # Shanghai host Nginx via Docker. Verify the gateway on other networks.
+  trusted_proxy_cidrs:
+    - "172.19.0.1/32"
 
 database:
   host: "db"
   port: 5432
   name: "xiaowei"
   user: "xiaowei"
+  password: "" # Required. Match the existing PostgreSQL role password.
   ssl_mode: "disable" # PostgreSQL is on the same host's private Compose network.
 
 auth:
   access_token_ttl: "2h"
   refresh_token_ttl: "720h"
+
+# Optional single text model.
+# llm:
+#   api: openai-responses
+#   model_id: example-model
+#   base_url: https://example.com/v1
+#   api_key: ""
+#   context_window: 32768
+#   max_tokens: 2048

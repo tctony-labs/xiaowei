@@ -188,7 +188,6 @@ func startChatFixture(t *testing.T) (authFixture, chan struct{}, chan struct{}, 
 llm:
   api: openai-completions
   model_id: fixture
-  model_ref: default
   base_url: %s/v1
   env_key: XIAOWEI_TEST_KEY
   context_window: 8192
@@ -204,7 +203,7 @@ llm:
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	path := filepath.Join(dir, "agent.sock")
-	t.Setenv("XIAOWEI_AGENT_SOCKET", path)
+	t.Setenv("XIAOWEI_SERVER__AGENT_SOCKET", path)
 	startAuthServer(t, f)
 	agent := exec.Command(bin)
 	agent.Env = []string{"XIAOWEI_AGENT_SOCKET=" + path}

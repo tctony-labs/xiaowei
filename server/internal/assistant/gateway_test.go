@@ -108,7 +108,7 @@ func TestAgentConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if session.ModelName != "Test Text" || session.ProviderName != "test" ||
-		session.Config.ModelRef != llm.TestModelRef || session.ModelInfoWarning != nil {
+		session.Config.ModelRef != llm.DefaultModelRef || session.ModelInfoWarning != nil {
 		t.Fatal("model information was not resolved through the reverse call")
 	}
 	repeat, err := s.Create(ctx, "alice", creation)

@@ -9,12 +9,10 @@ import (
 	pb "github.com/tctony-labs/xiaowei/contracts/out/proto-server-go/gen/xiaowei/llm"
 )
 
-const TestModelRef = "test-text"
-
 // TestModel has no memory. A follow-up can only use history supplied by the Agent.
 func TestModel() Model {
 	info := &pb.ModelInfo{
-		ModelRef: TestModelRef, ProviderName: "test", Name: "Test Text",
+		ModelRef: DefaultModelRef, ProviderName: "test", Name: "Test Text",
 		Input:         []pb.ModelInput{pb.ModelInput_MODEL_INPUT_TEXT},
 		ContextWindow: 65536, MaxTokens: 4096,
 	}

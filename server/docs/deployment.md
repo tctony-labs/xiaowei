@@ -53,9 +53,9 @@ docker image inspect "$deploy_image" \
 
 镜像站失败时，保留旧服务并检查具体错误。确认暂时性故障后可重试；仍不可用时回退 image.txt 中的 GHCR 原站引用，重新完整拉取并执行相同核对。原站也失败或持续过慢时，先排查仓库入口和镜像层下载节点，再报告阻塞；不循环重试，不自行更改全局 Docker 代理、DNS 或 hosts，不切换未知镜像站，不使用本机 save／SCP／load 中转。南大镜像地址只用于本服务的完整镜像引用，不能用 Docker Hub 的 registry-mirrors 设置代替。
 
-发布目录 `releases/<version>/` 中的 image.txt 和 release.txt 保留 CI 原文。候选配置的 `XIAOWEI_SERVER_IMAGE` 填入已验证的实际引用；候选 release.txt 保留原始 sha、run_id、run_url，将 `image=` 改为同一实际引用，并增加 `upstream_image=` 保存原始 GHCR 引用。使用镜像站时两者只允许域名不同，回退原站时两者相同。首次部署在服务根目录准备这份运行元信息；升级先在候选目录准备，升级前备份成功后才安装到服务根目录。
+发布目录 `releases/<version>/` 中的 image.txt 和 release.txt 保留 CI 原文。候选 compose.yaml 的 `services.server.image` 填入已验证的实际引用；候选 release.txt 保留原始 sha、run_id、run_url，将 `image=` 改为同一实际引用，并增加 `upstream_image=` 保存原始 GHCR 引用。使用镜像站时两者只允许域名不同，回退原站时两者相同。首次部署在服务根目录准备这份运行元信息；升级先在候选目录准备，升级前备份成功后才安装到服务根目录。
 
-backup.sh 核对运行容器的镜像引用、Compose 配置和运行 release.txt 的 `image=` 完全一致，原有检查继续保留；不要只改 .env 或拿 CI 原始 release.txt 覆盖运行元信息。回滚恢复备份中的整套配置和 release.txt，保留其实际镜像引用；不要在恢复时自动改写镜像来源。
+backup.sh 核对运行容器的镜像引用、Compose 配置和运行 release.txt 的 `image=` 完全一致，原有检查继续保留；不要只改 compose.yaml 或拿 CI 原始 release.txt 覆盖运行元信息。回滚恢复备份中的整套配置和 release.txt，保留其实际镜像引用；不要在恢复时自动改写镜像来源。
 
 ## 上海部署目录
 
@@ -63,12 +63,12 @@ backup.sh 核对运行容器的镜像引用、Compose 配置和运行 release.tx
 
 ```text
 /data/xiaowei/
-├── compose.yaml
+├── compose.yaml             # 0600，镜像、端口、挂载与 PostgreSQL 初始化配置
 ├── release.txt              # 当前源码 SHA、CI run、实际 image 与 upstream_image
 ├── releases/<version>/       # 解压的部署包及对应 image.txt
-├── config/
-│   ├── server.yaml           # 不含密码，可供 nonroot 容器读取
-│   └── .env                  # 0600，镜像引用、数据库及初始化凭据
+├── config/                  # 0700，宿主机仅部署用户可进入
+│   ├── server.yaml           # Go 主配置，可包含凭据
+│   └── .env                  # Go 的可选覆盖项，可留空
 ├── data/postgres/            # 由 PostgreSQL 容器管理属主及 mode
 ├── backups/
 │   ├── latest.tar           # 最近一次升级前的完整回滚备份，0600
@@ -76,14 +76,14 @@ backup.sh 核对运行容器的镜像引用、Compose 配置和运行 release.tx
 └── logs/                    # Nginx 日志
 ```
 
-生产使用 [compose.xiaowei.yaml](../deploy/compose.xiaowei.yaml)，复制为根目录的 compose.yaml；这是完整清单，不与开发 `compose.yaml` 叠加。Compose 项目名固定为 `xiaowei`，所有命令在服务根目录执行，并显式使用相同 `.env` 与清单：
+生产使用 [compose.yaml](../deploy/compose.yaml)。项目名固定为 `xiaowei`。Compose 将 `config/server.yaml` 和 `config/.env` 分别只读挂载到容器的 `/etc/xiaowei/`，由 Go 按[配置加载规则](persistence.md#配置加载)读取。部署模板要求两个文件都存在，无覆盖项时保留空的 `.env`。Compose 不解析这份应用配置，也不向 PostgreSQL 传递 Go 的密钥。
 
 ```sh
 cd /data/xiaowei
-docker compose --project-name xiaowei --env-file config/.env --file compose.yaml ps
+docker compose --project-name xiaowei --file compose.yaml ps
 ```
 
-PostgreSQL 不发布宿主机端口。服务端只发布 `127.0.0.1:10001`，可通过 `XIAOWEI_SERVER_PORT` 改变宿主机端口；容器内部固定为 10001。服务端镜像使用 UID 65532，根文件系统只读，移除 Linux capabilities。数据库文件保存在上述 bind 目录，不随容器重建删除；不能删除 data/ 或把 PostgreSQL 主版本升级当作普通应用升级。
+PostgreSQL 不发布宿主机端口。服务端只发布 `127.0.0.1:10001`，可通过 `services.server.ports` 修改宿主机端口；容器内部固定为 10001。服务端镜像使用 UID 65532，根文件系统只读，移除 Linux capabilities。数据库文件保存在上述 bind 目录，不随容器重建删除；不能删除 data/ 或把 PostgreSQL 主版本升级当作普通应用升级。
 
 Docker JSON 日志每个服务保留 3 个、每个最大 10 MiB。Nginx 模板将日志放在 logs/，日志轮转模板每天轮转并保留 14 份；访问日志不记录 URL、query、请求体或认证头。反代错误日志仍是 Nginx 的标准诊断格式。
 
@@ -99,33 +99,38 @@ cp releases/<version>/compose.yaml compose.yaml
 cp releases/<version>/release.txt release.txt
 cp releases/<version>/config/server.example.yaml config/server.yaml
 cp releases/<version>/config/.env.example config/.env
-chmod 644 config/server.yaml
-chmod 600 config/.env
+chmod 600 compose.yaml
+chmod 700 config
+chmod 644 config/server.yaml config/.env
 ```
 
-按[镜像拉取与版本核对](#镜像拉取与版本核对)选择并验证本次 digest 的实际引用，填入 config/.env 的镜像变量，并将根目录 release.txt 整理为对应的运行元信息。数据库密码设为独立随机值，首个管理员的邮箱及初始密码由用户直接在服务器填写，Agent 默认不读取密码或在本机留存凭据。数据库名、用户与密码只在空 PostgreSQL 目录初始化时创建；修改已有环境变量不会修改数据库账号密码。配置文件的生产模板不包含默认密码。
+按[镜像拉取与版本核对](#镜像拉取与版本核对)选择并验证本次 digest 的实际引用，填入 compose.yaml 的 `services.server.image`，并将根目录 release.txt 整理为对应的运行元信息。在 compose.yaml 的 `services.db.environment.POSTGRES_PASSWORD` 和 server.yaml 的 `database.password` 填入同一个随机密码。Compose 字符串中的字面量 `$` 写成 `$$`，Go YAML 中保留原值。首个管理员的邮箱及初始密码由用户直接在服务器填写，Agent 默认不读取密码或在本机留存凭据。数据库名、用户与密码只在空 PostgreSQL 目录初始化时创建；修改已有环境变量不会修改数据库账号密码。生产模板不包含默认密码。
+
+宿主机用 0700 的 config 目录限制访问。两个配置文件各自绑定到容器，允许容器内的非特权 UID 65532 读取。保存或复制文件后核对父目录与文件权限。compose.yaml 含数据库密码，不能提交或公开其展开结果。
 
 ```sh
-docker compose --project-name xiaowei --env-file config/.env --file compose.yaml pull
-docker compose --project-name xiaowei --env-file config/.env --file compose.yaml run \
+docker compose --project-name xiaowei --file compose.yaml pull
+docker compose --project-name xiaowei --file compose.yaml run \
   --rm --no-deps -T server --check-config --config /etc/xiaowei/server.yaml
-docker compose --project-name xiaowei --env-file config/.env --file compose.yaml up --detach --wait --wait-timeout 120
-docker compose --project-name xiaowei --env-file config/.env --file compose.yaml ps
+docker compose --project-name xiaowei --file compose.yaml up --detach --wait --wait-timeout 120
+docker compose --project-name xiaowei --file compose.yaml ps
 ```
 
 `--wait` 依赖容器内 `/xiaowei-healthcheck`：探针 POST 请求容器内部的 `/api/Health/Ready`，要求同时返回 HTTP 200 与整数 code 0；数据库不可用时，即使 HTTP 200 也会返回非零退出码。探针不读取配置或凭据，不启动应用。未配置服务器 YAML、迁移失败或初始化失败时不会开放 HTTP。
 
-管理员登录由用户验证。初始化后保留 config/.env 中两项 `XIAOWEI_BOOTSTRAP_ADMIN_*` 及“仅首次初始化使用”的注释，不自动删除或改写。数据库已有初始化标记时会跳过初始化，后续修改这些变量不会重置已有密码，变量值也不代表当前登录密码。具体事务和密码规则见 [首次管理员初始化](authentication.md#首次管理员初始化)。
+管理员登录由用户验证。初始化后保留 config/.env 中两项 `XIAOWEI_BOOTSTRAP_ADMIN__*` 及“仅首次初始化使用”的注释，不自动删除或改写。数据库已有初始化标记时会跳过初始化，后续修改这些变量不会重置已有密码，变量值也不代表当前登录密码。具体事务和密码规则见 [首次管理员初始化](authentication.md#首次管理员初始化)。
 
-修改容器环境变量后，通过下列命令重建应用容器；`docker restart` 不会重新加载 .env。普通重建保留数据库及会话，不重新初始化账号。
+修改文件或容器进程环境后，先用 `--check-config` 校验，再重建应用容器，确保重新挂载文件并读取新配置。普通重建保留数据库及会话，不重新初始化账号。
 
 ```sh
-docker compose --project-name xiaowei --env-file config/.env --file compose.yaml up --detach --no-deps --wait --wait-timeout 120 server
+docker compose --project-name xiaowei --file compose.yaml up --detach --no-deps --force-recreate --wait --wait-timeout 120 server
 ```
 
 ## 可信反向代理
 
-默认不信任任何代理头。YAML 使用 `server.trusted_proxy_cidrs` 字符串列表；env 使用 `XIAOWEI_TRUSTED_PROXY_CIDRS` 的逗号分隔 CIDR，优先级沿用 YAML < 同目录 .env < 进程 env。显式空 env 关闭代理信任，非法 CIDR 拒绝启动。
+生产模板的 `server.trusted_proxy_cidrs` 默认信任上海宿主机 Nginx 经 Docker 转发时的来源 `172.19.0.1/32`。换主机或重建网络时应重新核对。无代理时设为 `[]`。Go 在省略该字段且没有环境变量覆盖时不信任代理头。
+
+`XIAOWEI_SERVER__TRUSTED_PROXY_CIDRS` 用逗号分隔的 CIDR 整体覆盖 YAML 列表，优先级为进程环境变量 > 同目录 `.env` > YAML。显式空值关闭代理信任，非法 CIDR 会导致启动失败。已有部署沿用原配置，更新模板不会覆盖现有文件。
 
 宿主机 Nginx 访问 Docker 发布端口时，服务端通常看到 Compose 网络 gateway 作为 TCP 来源。先查看实际网络配置，确认该来源后只把该单个地址的 `/32`（IPv6 使用 `/128`）写入配置；不要直接信任整个私网网段。
 
@@ -156,7 +161,7 @@ curl --fail --silent --show-error -X POST -H 'Content-Type: application/json' \
 
 部署包中的 backup.sh 执行升级前备份；运行环境需要 Bash、tar 和 Docker Compose。仅在升级前备份，正式备份固定为 `/data/xiaowei/backups/latest.tar`，仅保留最近一份，不增加定时备份和历史保留。升级成功后仍保留它，直到下一次有效的升级前备份替换。
 
-备份包含 PostgreSQL custom-format dump、当前 compose.yaml、完整 config/，以及备份时间、当前源码 SHA、CI run ID 和实际镜像 digest。配置中包含秘密，暂存目录权限为 0700，备份文件为 0600；归档和恢复保留 config/ 的原始权限，确保 nonroot 可读 server.yaml，同时 .env 保持 0600；不得打印或提交其内容。确保旧镜像仍可用，不在本次升级中清理回滚镜像。
+备份包含 PostgreSQL custom-format dump、当前 compose.yaml、完整 config/，以及备份时间、当前源码 SHA、CI run ID 和实际镜像 digest。配置中包含秘密，暂存目录权限为 0700，备份文件为 0600；归档和恢复保留 config/ 的原始权限，确保 config 目录仅部署用户可进入，容器可读两份挂载文件；不得打印或提交其内容。确保旧镜像仍可用，不在本次升级中清理回滚镜像。
 
 在新镜像和候选配置预检查通过后，从服务根目录调用本次部署包中的脚本；此时 compose.yaml、config/ 和 release.txt 必须仍属于当前健康版本：
 
@@ -182,19 +187,19 @@ cd /data/xiaowei
 umask 077
 rollback_dir="$(mktemp -d /data/xiaowei/backups/.restore-XXXXXX)"
 tar -xpf backups/latest.tar -C "$rollback_dir"
-docker compose --project-name xiaowei --env-file config/.env --file compose.yaml stop server
+docker compose --project-name xiaowei --file compose.yaml stop server
 mv config "$rollback_dir/replaced-config"
 cp -pR "$rollback_dir/config" config
 cp "$rollback_dir/compose.yaml" compose.yaml
 cp "$rollback_dir/release.txt" release.txt
-docker compose --project-name xiaowei --env-file config/.env --file compose.yaml exec -T db sh -eu -c '
+docker compose --project-name xiaowei --file compose.yaml exec -T db sh -eu -c '
   dropdb --username "$POSTGRES_USER" --force "$POSTGRES_DB"
   createdb --username "$POSTGRES_USER" --owner "$POSTGRES_USER" "$POSTGRES_DB"
 '
-docker compose --project-name xiaowei --env-file config/.env --file compose.yaml exec -T db sh -c \
+docker compose --project-name xiaowei --file compose.yaml exec -T db sh -c \
   'exec pg_restore --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --exit-on-error' \
   < "$rollback_dir/database.dump"
-docker compose --project-name xiaowei --env-file config/.env --file compose.yaml up \
+docker compose --project-name xiaowei --file compose.yaml up \
   --detach --no-deps --wait --wait-timeout 120 server
 ```
 
@@ -204,9 +209,24 @@ docker compose --project-name xiaowei --env-file config/.env --file compose.yaml
 
 ## 升级与回滚
 
+### 从共用 .env 的版本迁移
+
+首次升级只在候选目录中调整配置，不更改当前运行目录。使用新模板的只读挂载，按以下对应关系保留现有值。
+
+| 原配置 | 候选配置 |
+| --- | --- |
+| `XIAOWEI_SERVER_IMAGE`、`XIAOWEI_SERVER_PORT` | compose.yaml 中的 `services.server.image` 和 `ports`，镜像用本次发布的 digest |
+| `XIAOWEI_DATABASE_NAME`、`XIAOWEI_DATABASE_USER`、`XIAOWEI_DATABASE_PASSWORD` | 分别填写 compose.yaml 的 `POSTGRES_*` 和 server.yaml 的 `database.*`，使用现有数据库身份 |
+| `XIAOWEI_TRUSTED_PROXY_CIDRS` | server.yaml 的 `server.trusted_proxy_cidrs`，核对实际 Docker 网关 |
+| 管理员、监听、认证、限流等覆盖 | 依照[旧变量迁移](persistence.md#从旧配置升级)改为双下划线键名，保留管理员初始化记录和注释 |
+
+核对 server.yaml 的 `server.listen_addr`、`database.host`、`port` 和 `ssl_mode`。旧 Compose 曾直接注入这些值，新模板由 Go 从文件加载。按[首次部署](#首次部署)设置候选文件权限。首次升级备份脚本会识别旧镜像变量，仍按原清单解析旧配置。若回滚到旧版本，恢复旧文件后执行旧版 Compose 命令，补回 `--env-file config/.env`。
+
+### 常规升级
+
 1. 确认当前运行版本健康，记录镜像 digest 和对应发布信息；若上次升级尚未验收通过，按失败重试处理，保留原回滚点。
 2. 解压本次 run 的部署包到新的 releases/<version>/，阅读配置变更、迁移和兼容性说明。复制现有配置为候选副本，保留用户值，补齐新增文件与必填项、处理改名和删除；不直接用新模板覆盖线上 config/。
-3. 按镜像拉取与版本核对流程优先使用南大镜像站，核对准确 digest、平台和源码 revision；在候选 .env 和 release.txt 中保存一致的实际引用及上游来源。使用候选 Compose、环境变量和挂载运行临时容器，仅执行 `--check-config`。不发布端口、不启动依赖、不连接数据库或迁移；检查期间旧服务继续运行。退出码非零则修正候选配置并重试，不能停止旧服务。只以检查退出码 0 判断通过，不能用普通启动命令替代。
+3. 按镜像拉取与版本核对流程优先使用南大镜像站，核对准确 digest、平台和源码 revision；在候选 compose.yaml 和 release.txt 中保存一致的实际引用及上游来源。使用候选 Compose、环境变量和挂载运行临时容器，仅执行 `--check-config`。不发布端口、不启动依赖、不连接数据库或迁移；检查期间旧服务继续运行。退出码非零则修正候选配置并重试，不能停止旧服务。只以检查退出码 0 判断通过，不能用普通启动命令替代。
 4. 配置检查通过后，按上述备份流程停止旧应用并建立完整回滚点。备份成功才安装候选 Compose、完整配置目录和候选 release.txt，使用新镜像启动 server。只更新 server，不重建或升级 db。
 5. Agent 检查 readiness 的 HTTP 状态与业务 code、容器状态和安全日志；用户验证登录及已有会话恢复，默认不由 Agent 读取凭据或调用认证接口。单实例切换和备份期间允许短暂停机；技术检查与用户验收均通过后删除 backups/upgrade-pending，保留 latest.tar。用户尚未确认时保留待验收状态和标记。
 
@@ -214,9 +234,9 @@ docker compose --project-name xiaowei --env-file config/.env --file compose.yaml
 
 ```sh
 docker compose --project-name xiaowei --project-directory "$candidate_dir" \
-  --env-file "$candidate_dir/config/.env" --file "$candidate_dir/compose.yaml" pull server
+  --file "$candidate_dir/compose.yaml" pull server
 docker compose --project-name xiaowei --project-directory "$candidate_dir" \
-  --env-file "$candidate_dir/config/.env" --file "$candidate_dir/compose.yaml" run \
+  --file "$candidate_dir/compose.yaml" run \
   --rm --no-deps -T server --check-config --config /etc/xiaowei/server.yaml
 ```
 
@@ -237,9 +257,9 @@ docker compose --project-name xiaowei --project-directory "$candidate_dir" \
 ## 日常检查
 
 ```sh
-docker compose --project-name xiaowei --env-file config/.env --file compose.yaml ps
-docker compose --project-name xiaowei --env-file config/.env --file compose.yaml logs --tail 100 server
-docker compose --project-name xiaowei --env-file config/.env --file compose.yaml exec -T server /xiaowei-healthcheck
+docker compose --project-name xiaowei --file compose.yaml ps
+docker compose --project-name xiaowei --file compose.yaml logs --tail 100 server
+docker compose --project-name xiaowei --file compose.yaml exec -T server /xiaowei-healthcheck
 ```
 
 `stop` 和普通容器重建保留 data/。不要删除 PostgreSQL 数据目录。TLS 证书仍由服务器既有续期流程维护，更新证书后重载 Nginx。
@@ -248,4 +268,4 @@ docker compose --project-name xiaowei --env-file config/.env --file compose.yaml
 
 邀请签发仍计划使用 `xiaowei-server invite`，不提供公开 HTTP 签发接口。实现后通过同一生产 Compose 的 `exec -T server /xiaowei-server invite --config /etc/xiaowei/server.yaml ...` 在运行容器内启动独立进程，使用容器网络、环境变量和配置，完成后退出；不会替换 HTTP 主进程。
 
-Compose 的 `--env-file` 用于 Compose 配置解析，不等同于二进制 `--config`；exec 也不自动继承 server 的启动参数。普通邀请码不授予管理角色。本命令与真实 SMTP／邀请注册验收依赖未完成切片；认证 WSS 的当前行为见 [WebSocket 接入](websocket.md)。
+exec 不自动继承 server 的启动参数，需显式指定 `--config`。普通邀请码不授予管理角色。本命令与真实 SMTP／邀请注册验收依赖未完成切片；认证 WSS 的当前行为见 [WebSocket 接入](websocket.md)。

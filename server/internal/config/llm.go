@@ -17,9 +17,8 @@ type LLM struct {
 	API           string `yaml:"api"`
 	BaseURL       string `yaml:"base_url"`
 	EnvKey        string `yaml:"env_key"`
-	APIKey        string `yaml:"-"`
+	APIKey        string `yaml:"api_key"`
 	ModelID       string `yaml:"model_id"`
-	ModelRef      string `yaml:"model_ref"`
 	ContextWindow int32  `yaml:"context_window"`
 	MaxTokens     int32  `yaml:"max_tokens"`
 }
@@ -36,10 +35,10 @@ func (m *LLM) validate() error {
 		return errors.New("llm.base_url must be HTTP(S) without credentials, query or fragment")
 	}
 	if strings.TrimSpace(m.APIKey) == "" {
-		return errors.New("llm.env_key must name a nonempty environment variable")
+		return errors.New("llm requires api_key or a nonempty key via env_key")
 	}
-	if strings.TrimSpace(m.ModelID) == "" || strings.TrimSpace(m.ModelRef) == "" {
-		return errors.New("llm.model_id and llm.model_ref are required")
+	if strings.TrimSpace(m.ModelID) == "" {
+		return errors.New("llm.model_id is required")
 	}
 	if m.MaxTokens <= 0 || m.MaxTokens > m.ContextWindow {
 		return errors.New("llm.max_tokens must be positive and within llm.context_window")
