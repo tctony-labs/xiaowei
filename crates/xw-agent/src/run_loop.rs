@@ -260,8 +260,8 @@ async fn drive(
         history,
         mut grants,
         todo_metadata,
-        registered,
-        exposed,
+        mut registered,
+        mut exposed,
         shells,
         repeat_guard,
     ) = {
@@ -283,7 +283,7 @@ async fn drive(
             session.history.clone(),
             session.granted_paths.clone(),
             todo_metadata,
-            session.tools.clone(),
+            crate::tool_registry::registrations(session),
             crate::tool_registry::context(session)?
                 .tools
                 .into_iter()
@@ -319,12 +319,11 @@ async fn drive(
         };
         let (tx, mut rx) = mpsc::channel(32);
         // The generation may cancel its child; the Run token must survive TOOL_USE.
-        let future = execute_text(
-            request.clone(),
-            generation.clone(),
-            cancellation.child_token(),
-            tx,
-        );
+        let mut input = request.clone();
+        if model.provider_name.as_deref() != Some("test") {
+            crate::clock::remind(&registered, &mut input.generation.messages);
+        }
+        let future = execute_text(input, generation.clone(), cancellation.child_token(), tx);
         tokio::pin!(future);
         let mut blocks = BTreeMap::new();
         let mut storage_failed = false;
@@ -460,6 +459,7 @@ async fn drive(
         let mut status = outcome.status;
         let mut error = outcome.error.as_ref().map(ToString::to_string);
         let mut loaded_skill = false;
+        let mut loaded_tools = Vec::new();
         let used_before_turn = used;
         if status == RunStatus::Completed {
             for (index, block) in final_blocks.iter().enumerate() {
@@ -553,6 +553,8 @@ async fn drive(
                     Err("当前权限模式不允许申请写入权限".into())
                 } else if !exposed.contains(name) {
                     Err(format!("当前会话未开放工具：{name}"))
+                } else if name == crate::discovery::NAME {
+                    crate::discovery::search(&registered, &intent.arguments_json, &mut loaded_tools)
                 } else if let Some(registration) = registered
                     .iter()
                     .find(|tool| tool.declaration.name == *name)
@@ -736,11 +738,24 @@ async fn drive(
                 loaded_skill |= name == "Skill" && tool_status == domain::ToolStatus::Completed;
             }
         }
-        if loaded_skill {
-            // System updates require all calls from this response to have durable outcomes.
+        // A search cannot authorize another call in the same assistant batch.
+        if status == RunStatus::Completed {
             let mut state = shared.lock().unwrap();
             let session = state.sessions.get_mut(&request.session_id).unwrap();
-            crate::tool_registry::synchronize(session, now_ms()?)?;
+            let refresh = !loaded_tools.is_empty()
+                || session.tool_source.is_some()
+                || !session.dynamic_tools.is_empty();
+            if refresh {
+                exposed.extend(loaded_tools);
+                crate::tool_registry::refresh(session, &exposed, true)?;
+                registered = crate::tool_registry::registrations(session);
+            }
+            if loaded_skill || refresh {
+                exposed = crate::tool_registry::synchronize(session, now_ms()?)?
+                    .into_iter()
+                    .map(|tool| tool.name)
+                    .collect();
+            }
         }
         if cancellation.is_cancelled() && status != RunStatus::Failed {
             status = RunStatus::Cancelled;

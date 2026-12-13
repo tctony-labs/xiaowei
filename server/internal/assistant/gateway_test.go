@@ -11,6 +11,7 @@ import (
 	"time"
 
 	gw "github.com/tctony-labs/xiaowei/gateway/go"
+	"github.com/tctony-labs/xiaowei/server/internal/config"
 	"github.com/tctony-labs/xiaowei/server/internal/llm"
 )
 
@@ -50,9 +51,10 @@ func online(t *testing.T, path string) *Server {
 	return onlineWithModel(t, path, llm.TestModel())
 }
 
-func onlineWithModel(t *testing.T, path string, model llm.Model) *Server {
+func onlineWithModel(t *testing.T, path string, model llm.Model,
+	servers ...config.MCPServer) *Server {
 	t.Helper()
-	server, err := Listen(path, model)
+	server, err := Listen(path, model, servers...)
 	if err != nil {
 		t.Fatal(err)
 	}

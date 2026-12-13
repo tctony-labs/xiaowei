@@ -117,6 +117,21 @@ impl AgentService {
         Ok(())
     }
 
+    /// Bind an independent catalog to a loaded session. Refresh at generation boundaries.
+    pub fn set_session_tool_source(
+        &self,
+        id: SessionId,
+        source: Option<Arc<dyn crate::DeferredToolSource>>,
+    ) -> Result<(), AgentError> {
+        let mut state = self.state()?;
+        let session = state
+            .sessions
+            .get_mut(&id)
+            .ok_or(AgentError::NotFound("session"))?;
+        session.tool_source = source;
+        Ok(())
+    }
+
     pub fn update_tool(
         &self,
         id: impl Into<String>,
@@ -225,6 +240,7 @@ impl AgentService {
         let created_at_ms = now_ms()?;
         let id = SessionId::new();
         let mut session = Session::new(id, created_at_ms, config.clone());
+        session.view.auto_title_enabled = self.host.auto_title_enabled();
         session.permission_mode = permission_mode;
         session.view.cwd = crate::workspace::explicit(request.cwd.as_deref())?;
         if session.view.cwd.is_none()

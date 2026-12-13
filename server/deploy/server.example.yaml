@@ -17,11 +17,23 @@ auth:
   access_token_ttl: "2h"
   refresh_token_ttl: "720h"
 
-# Optional single text model.
+# Optional model configuration.
 # llm:
-#   api: openai-responses
-#   model_id: example-model
 #   base_url: https://example.com/v1
 #   api_key: ""
-#   context_window: 32768
-#   max_tokens: 2048
+#   api: openai-responses
+#   model_id: sol
+#   auxiliary_model_id: terra
+#   context_window: 400000
+#   max_tokens: 32768
+#   compat:  # Optional overrides for compatible endpoints
+#     incremental_tools: true  # Responses / Messages
+#     allowed_tools: true      # Responses / Chat Completions
+
+# Optional Streamable HTTP servers. All signed-in users can call all tools, including writes.
+# mcp:
+#   servers:
+#     - id: home
+#       url: https://example.com/mcp
+#       bearer_token: ""  # Fill in for authenticated services, or use env_key.
+#       timeout: 30s

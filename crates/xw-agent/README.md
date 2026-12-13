@@ -6,6 +6,8 @@
 
 从包根使用 `AgentService`、`AgentError`、`EventSubscription`、`SubscriptionError` 与 `protocol`。先创建会话，再以必填 `session_id` 调用 `subscribe_session`；第一帧 `SubscriptionReady` 已携带该会话元信息与最新 Run 页，并与观察者登记原子完成；随后顺序消费快照之后的直接业务事件。未知／已删除会话返回 `AgentError::NotFound`。订阅过载明确返回 `Lagged` 并结束，需要重新订阅并用新首帧替换缓存。独立 `read_session` 只用于查询，不能覆盖活跃事件缓存。关闭观察者不关闭服务，宿主通过 `close().await` 释放服务并唤醒观察者。
 
+新会话通过 `AgentHost::auto_title_enabled` 取得自动标题默认值。默认开启，单会话服务器关闭。
+
 宿主需要按轮次注入模型调用权限时，使用 `start_run_with_host`。接纳的执行持有本次提供的 `AgentHost`。默认 Host、其他会话及正在运行的轮次保持不变，重复输入沿用已接纳的执行。
 
 `AgentService::new` 提供内存模式，`AgentService::open(host, root).await` 打开核心自有的 `sessions.sqlite` 与 rollout 文件层；宿主只传目录和模型 Host，不接存储 Gateway。正常启动／列表仅查 SQLite；打开登记会话时按需校验 JSONL、结算遗留运行、恢复历史与配置，不执行旧模型请求。`with_rollout` 仅保留显式 legacy fixture 的文件模式。所有会话控制方法使用同一公开服务入口。会话支持模型配置、幂等创建、单个活动 Run、完整公共历史和有界事件订阅。`start_run` 原子接纳稳定 input ID，立即返回 Run；重复原请求复用同一 Run，冲突请求不修改状态。后台执行多 Turn 工具循环；完整成功 AssistantMessage 与已提交工具结果进入后续上下文，失败／取消保留用户输入和部分显示。`interrupt_run` 指定准确 Run，终态通过 RunCompleted 确认。异步删除和关闭取消并等待任务；持久模式关闭后可从同一根目录重开；内存模式关闭后历史丢失。
@@ -58,6 +60,12 @@ cargo clippy --no-deps -p xw-agent --all-targets --locked -- -D warnings
 模型先看到 `skills.catalog` 简介目录，只有实际调用 Skill 才加载正文。成功工具结果提交后更新内存指令，在该次模型回复的全部工具结果闭合后，通过已有 SystemContext 提交 `skill.body.<name>`，随后才开始下一次生成；重复加载不重复提交正文。下一 Run 更新已加载且仍存在的技能正文，删除则撤销其指令；删除后重新出现的技能需要再次加载。重开从已提交上下文及成功工具结果恢复加载状态，不自动调用工具。结果或上下文提交失败停止 Run；仅有未结算意图的 Skill 在恢复时取消，已提交加载可在下一 Run 重建，不自动重新生成。Skill 不改变工具集合、已有授权或沙箱，slash command 主动入口另行实施。
 
 宿主通过 `set_tools(Vec<ToolRegistration>)` 或 `update_tool(id, Arc<dyn AgentTool>)` 更新默认外部工具集；重复注册 ID、模型工具名或规则名校验失败时保留原集合。CreateSession 在幂等检查后捕获声明、规则和执行器的完整快照，尚未首次发送的会话也保持原绑定。默认集合更新只影响当前进程之后创建／加载的 session；重启恢复按当前默认集合重新绑定，再走既有系统上下文增量与 provider 能力校验。外部工具不依赖 cwd，内置文件／进程工具继续要求 cwd。
+
+注册默认使用 `ToolExposure::Direct`。调用 `.deferred()` 的工具只进入搜索目录。有此类工具时，模型首先看到 `ToolSearch`。搜索按名称、来源 ID 和描述进行 BM25 排序，最多返回 5 项。当前批次的工具结果全部提交后，通过 `SystemContextUpdate` 添加命中的声明和规则。模型从下一次生成起直接调用具体工具。重复搜索不重复写入，已加载工具随会话上下文恢复和压缩，其他会话独立加载。
+
+宿主可通过 `set_session_tool_source` 将一个 `DeferredToolSource` 绑定到已加载的会话。来源同步返回内存快照，网络刷新在来源内部完成。每次准备新 Run 或结束一批工具调用时重新读取快照，已加载工具的变更与移除按名称同步。来源负责让失效的执行器立即拒绝调用。当前共享实现见 [MCP 工具](../xw-agent-tools-mcp/README.md)。
+
+`CurrentTime` 是无参数的延迟加载工具。桌面返回用户本地时间、偏移和 UTC，服务端尚无用户时区，仅返回 UTC 并注明时区未知。时间提醒使用原始消息时间戳，追加到发给模型的用户消息副本，保持界面、原始记录和系统提示前缀不变。
 
 外部工具从同一 session 绑定分派，core 不依赖 Web crate 或具体搜索源。共享逻辑工具可自行替换内部 provider，因此已有 session 的后续搜索透明使用新对象，暴露及系统记录不变。
 

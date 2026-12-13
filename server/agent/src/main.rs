@@ -2,10 +2,11 @@ mod gateway;
 #[allow(dead_code)]
 mod gateway_binding;
 mod host;
+mod mcp;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use xw_gateway::{ErrorCode, uds};
+use xw_gateway::ErrorCode;
 
 const INITIAL_DELAY: Duration = Duration::from_millis(100);
 const MAX_DELAY: Duration = Duration::from_secs(5);
@@ -31,7 +32,7 @@ async fn run(ready: Option<PathBuf>) -> std::io::Result<()> {
     let mut next_warning = Instant::now();
 
     loop {
-        let connect = uds::connect(&path, gateway::services());
+        let connect = gateway::connect(&path);
         match tokio::time::timeout(Duration::from_secs(5), connect).await {
             Ok(Ok(connection)) => {
                 if let Some(file) = &ready {

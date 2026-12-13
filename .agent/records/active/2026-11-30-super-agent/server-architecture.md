@@ -2,7 +2,7 @@
 
 [主记录](../2026-11-30-super-agent.md) · [Personal Agent 总体方向](../../proposed/2026-11-02-personal-agent.md)
 
-**Go 监听，Rust Agent 主动连接。双方共用一条全双工 Unix socket 连接。** Go 管理会话归属和模型调用，Rust 执行无工具的多轮文本对话。两端已通过[模型服务](../../../../server/agent/README.md#模型配置)验证真实文本生成，Go 已接入[认证对话服务](../../../../server/agent/README.md#登录后的对话)，[分镜像编排](../../../../server/docs/deployment.md#单独更新-agent)已通过独立替换验收。
+**Go 监听，Rust Agent 主动连接。双方共用一条全双工 Unix socket 连接。** Go 管理会话归属和模型调用，Rust 执行多轮文本对话和可选的 [WebFetch](../../../../server/agent/README.md#webfetch)。两端已通过[模型服务](../../../../server/agent/README.md#模型配置)验证真实文本生成，Go 已接入[认证对话服务](../../../../server/agent/README.md#登录后的对话)，[分镜像编排](../../../../server/docs/deployment.md#单独更新-agent)已通过独立替换验收。
 
 遵循 [Gateway 的依赖方向](../../../../gateway/README.md#依赖方向)，Go Server 和 Rust Agent 各自装配 Gateway 的 UDS 适配器，无需引入小微桌面端组件。复用现有业务 PB、方法路由、流和取消语义。
 
@@ -42,7 +42,7 @@ Rust 的 PB 消息包和 Gateway 方法绑定分开生成。桌面与服务端�
 | Rust UDS 适配器 | `proto-gateway-rs` | 仅处理通用帧，不生成业务方法 |
 
 - [绑定配置](../../../../gateway/rust/business_binding_config.rs)直接使用仓库相对路径 `server/agent`，沿用 NSH 接入时已有的模块路径解析规则。
-- 服务端二进制装配 `AgentService::new(host)`，实现 AgentHost 时通过类型化客户端调用 Go 的两个 Llm 方法，辅助模型返回 `Ok(None)`。不引用桌面入口、桌面配置或 napi。服务级绑定能生成更多方法，注册和授权仍限于下表六项。
+- 服务端二进制装配 `AgentService::new(host)`，实现 AgentHost 时通过类型化客户端调用 Go 的两个 Llm 方法，通过 `auxiliary` 查询辅助模型，未配置时不注册 WebFetch。不引用桌面入口、桌面配置或 napi。服务级绑定能生成更多方法，注册和授权仍限于下表六项。
 - `proto-server-rs` 承载 `xiaowei.server.*` 对外 API。服务端内部使用 Agent 和 Llm 不需要引入该包。Go 在 `server/internal/assistant/` 调 Agent，在 `server/internal/llm/` 实现模型服务。两个 Go 模块从原业务 proto 生成对应的消息和描述符。
 - `gateway/rust` 的 UDS 适配器只将入站请求分发给绑定的本地 owner。出站使用 [set_remote_invoker_cancellable 和 set_remote_stream](../../../../gateway/rust/src/invoke.rs)。账号归属和供应商凭据留在 Go 业务层。
 
@@ -57,7 +57,7 @@ Rust 的 PB 消息包和 Gateway 方法绑定分开生成。桌面与服务端�
 | `xiaowei.agent.Agent.StartRun` | `StartRunRequest` | `StartRunResponse` | 传 `session_id`、`input_id` 和文本，返回已接纳的 `run` |
 | `xiaowei.agent.Agent.InterruptRun` | `InterruptRunRequest` | `InterruptRunResponse` | 按 `session_id` 和 `run_id` 停止指定轮次 |
 | `xiaowei.llm.Llm.GetModelInfo` | `GetModelInfoRequest` | `ModelInfo` | 按 `model_ref` 查询安全的模型元数据，创建会话时即可调用 |
-| `xiaowei.llm.Llm.Generate` | `GenerateRequest` | `stream GenerateEvent` | Rust 传模型引用、系统提示、消息历史和生成选项，工具列表为空 |
+| `xiaowei.llm.Llm.Generate` | `GenerateRequest` | `stream GenerateEvent` | Rust 传模型引用、系统提示、消息历史和生成选项，有工具时通过上下文更新传递工具声明，并在下一次生成时带上调用和结果 |
 
 ```mermaid
 sequenceDiagram
@@ -120,7 +120,7 @@ Go 在创建与发送时提供已验证的调用来源。Rust 使用远端来源
 
 ## 独立更新的边界
 
-[生产 Compose](../../../../server/deploy/compose.yaml) 运行 `server`、`agent` 和 `db`。[Go Server](../../../../server/deploy/Dockerfile) 和 [Rust Agent](../../../../server/agent/Dockerfile) 各自构建镜像、固定摘要并检查健康状态。Go 的就绪检查不依赖 Agent。Agent 禁用网络，只读挂载共享 socket 目录，在自己的临时目录记录连接状态。
+[生产 Compose](../../../../server/deploy/compose.yaml) 运行 `server`、`agent` 和 `db`。[Go Server](../../../../server/deploy/Dockerfile) 和 [Rust Agent](../../../../server/agent/Dockerfile) 各自构建镜像、固定摘要并检查健康状态。Go 的就绪检查不依赖 Agent。Agent 仅加入独立的出站网络，只读挂载共享 socket 目录，在自己的临时目录记录连接状态。
 
 [单独更新 Agent](../../../../server/docs/deployment.md#单独更新-agent) 要求新旧版本兼容。保留方法全名、消息全名、字段编号和既有事件语义，新增字段允许旧端缺省。上线前验证现有 Go 与新旧 Rust 的组合。
 

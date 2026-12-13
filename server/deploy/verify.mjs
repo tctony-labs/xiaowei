@@ -152,7 +152,12 @@ try {
   );
   assert.equal(config.services.server.ports[0].host_ip, "127.0.0.1");
   assert.ok(!config.services.server.environment);
-  assert.equal(config.services.agent.network_mode, "none");
+  assert.deepEqual(Object.keys(config.services.agent.networks), ["agent_egress"]);
+  assert.equal(config.networks.agent_egress.driver, "bridge");
+  assert.ok(!config.services.agent.ports?.length);
+  for (const service of [config.services.server, config.services.db]) {
+    assert.ok(!service.networks.agent_egress);
+  }
   assert.equal(config.services.agent.volumes.length, 1);
   assert.equal(config.services.agent.volumes[0].read_only, true);
   assert.equal(config.services.agent.volumes[0].target, "/run/xiaowei");

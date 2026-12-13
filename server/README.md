@@ -60,7 +60,7 @@ just server
 | `h` | 显示帮助 |
 | `Ctrl+C` | 退出 Go server、Rust Agent 和控制脚本，保留共享 PostgreSQL 运行 |
 
-首次运行时，[启动脚本](../scripts/dev/server-config.mjs) 会从模板补齐 `server/config/server.yaml` 和同目录的 `.env`，新文件权限为 `0600`，保留已有文件。Go 读取这两份配置，详见[配置加载及旧变量迁移](docs/persistence.md#配置加载)。需要真实模型时，在 YAML 填写[单模型配置](agent/README.md#模型配置)。首次登录见[管理员初始化](docs/authentication.md#首次管理员初始化)。
+首次运行时，[启动脚本](../scripts/dev/server-config.mjs) 会从模板补齐 `server/config/server.yaml` 和同目录的 `.env`，新文件权限为 `0600`，保留已有文件。Go 读取这两份配置，详见[配置加载及旧变量迁移](docs/persistence.md#配置加载)。可在 YAML 填写[模型配置](agent/README.md#模型配置)和[所有账号共享的 MCP 服务](agent/README.md#共享-mcp)。首次登录见[管理员初始化](docs/authentication.md#首次管理员初始化)。
 
 首次启动时，开发脚本 `scripts/dev/server.mjs` 在运行 Go 前检查配置中的监听地址能否绑定；配置优先级为默认值 < YAML < `.env` < 外部进程环境变量。地址被占用时调用本机 `lsof`／`ps` 报告监听地址、PID、父进程和 cwd，并在终端询问是否终止已展示的监听进程：输入 `yes`／`y` 后发送 SIGTERM，确认端口释放后继续本次启动；输入 `no`、直接回车或结束输入则退出。确认后会重新核对进程身份；信息不足、终止失败或端口五秒内未释放时停止，不自动强杀。非交互终端不终止占用者。`r` 不执行预检；预检释放端口后仍可能发生竞争，最终以 Go 的实际监听结果为准。
 

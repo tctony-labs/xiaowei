@@ -5,4 +5,8 @@ pub mod xiaowei {
     pub mod agent {
         include!("gen/xiaowei.agent.rs");
     }
+
+    pub mod agenthost {
+        include!("gen/xiaowei.agenthost.rs");
+    }
 }

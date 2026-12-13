@@ -44,7 +44,8 @@ services:
   agent:
     image: ghcr.nju.edu.cn/tctony-labs/xiaowei-server-agent@sha256:REPLACE_WITH_AGENT_DIGEST
     init: true
-    network_mode: none
+    networks:
+      - agent_egress
     depends_on:
       server:
         condition: service_healthy
@@ -92,6 +93,10 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+networks:
+  agent_egress:
+    driver: bridge
 
 volumes:
   gateway:

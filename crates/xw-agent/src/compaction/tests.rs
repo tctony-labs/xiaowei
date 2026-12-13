@@ -812,3 +812,94 @@ async fn continue_consumes_the_original_input_once_and_reuses_the_checkpoint() {
         1
     );
 }
+
+fn calls(items: &[(&str, &str, &str)]) -> AssistantMessage {
+    let mut message = reply("", 150);
+    message.stop_reason = FinishReason::ToolUse;
+    message.content = items
+        .iter()
+        .map(|(id, name, args)| ContentBlock::ToolCall {
+            id: id.to_string(),
+            name: name.to_string(),
+            arguments_json: Some(args.to_string()),
+            thought_signature: None,
+            namespace: None,
+        })
+        .collect();
+    message
+}
+
+#[tokio::test]
+async fn discovery_is_session_scoped_and_survives_compaction_and_reopen() {
+    check_clock(ToolRegistration::local_time(), "user local").await;
+    check_clock(ToolRegistration::current_time(), "user time zone unknown").await;
+}
+
+async fn check_clock(clock: ToolRegistration, expected_zone: &str) {
+    let root = tempfile::tempdir().unwrap();
+    let host = Arc::new(Host::default());
+    let service = open(root.path(), &host, vec![clock.clone()]).await;
+    let id = create(&service).await;
+    let mut events = subscribe(&service, &id).await;
+    let query = r#"{"query":"时间"}"#;
+    host.reply(calls(&[
+        ("search", "ToolSearch", query),
+        ("premature", "CurrentTime", "{}"),
+    ]));
+    host.reply(calls(&[
+        ("again", "ToolSearch", query),
+        ("clock", "CurrentTime", "{}"),
+    ]));
+    host.reply(reply("done", 15_900));
+    send(&service, &id, "time").await;
+    assert_completed(completed(&mut events).await);
+    {
+        let requests = host.requests.lock().unwrap();
+        let first = serde_json::to_string(&requests[0].messages).unwrap();
+        assert!(first.contains("ToolSearch") && first.contains("system-reminder"));
+        assert!(!first.contains("CurrentTime"));
+        assert!(first.contains(expected_zone));
+        let batch = &requests[1].messages;
+        assert!(
+            matches!(&batch[batch.len()-2], ModelMessage::ToolResult(result)
+            if result.tool_call_id == "premature" && result.is_error)
+        );
+        assert!(matches!(batch.last(), Some(ModelMessage::SystemContext {
+            update: SystemContextUpdate::Delta(delta)
+        }) if delta.tools_added.len() == 1 && delta.tools_added[0].name == "CurrentTime"));
+        let next = &requests[2].messages;
+        assert!(matches!(next.last(), Some(ModelMessage::ToolResult(result))
+            if result.tool_call_id == "clock" && !result.is_error));
+        assert_eq!(
+            next.iter()
+                .filter(|m| matches!(m, ModelMessage::SystemContext { .. }))
+                .count(),
+            2
+        );
+    }
+    service.close().await.unwrap();
+    drop(service);
+    let service = open(root.path(), &host, vec![clock.clone()]).await;
+    let mut events = subscribe(&service, &id).await;
+    host.reply(reply("previous time query", 16_500));
+    host.reply(calls(&[("after", "CurrentTime", "{}")]));
+    host.reply(reply("done", 200));
+    send(&service, &id, "again").await;
+    compaction_started(&mut events).await;
+    assert_completed(completed(&mut events).await);
+    assert!(
+        matches!(host.requests.lock().unwrap().last().unwrap().messages.last(),
+        Some(ModelMessage::ToolResult(result)) if !result.is_error)
+    );
+    let other = create(&service).await;
+    let mut events = subscribe(&service, &other).await;
+    host.reply(reply("other", 200));
+    send(&service, &other, "hello").await;
+    assert_completed(completed(&mut events).await);
+    assert!(
+        !serde_json::to_string(&host.requests.lock().unwrap().last().unwrap().messages)
+            .unwrap()
+            .contains("CurrentTime")
+    );
+    service.close().await.unwrap();
+}

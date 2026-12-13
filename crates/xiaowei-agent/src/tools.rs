@@ -123,6 +123,7 @@ impl ToolAssembly {
         if let Err(error) = service.set_tools(vec![
             ToolRegistration::new("web.fetch", Arc::new(fetch)),
             ToolRegistration::new("web.search", search.clone()),
+            ToolRegistration::local_time(),
         ]) {
             subscription.close();
             return Err(crate::gateway::error(error));

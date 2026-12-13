@@ -16,6 +16,11 @@ pub trait AgentHost: Send + Sync {
     ) -> GenerationFuture;
     fn get_model_info(&self, model_ref: String) -> ModelInfoFuture;
     fn get_auxiliary_model_ref(&self) -> AuxiliaryModelRefFuture;
+
+    /// Hosts without a session list can opt out of background title requests.
+    fn auto_title_enabled(&self) -> bool {
+        true
+    }
 }
 
 pub(crate) struct HostGeneration(

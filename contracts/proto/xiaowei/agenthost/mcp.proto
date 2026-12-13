@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package xiaowei.agenthost;
+
+import "google/protobuf/empty.proto";
+
+// Go owns this private service on the server Agent socket. Never export it to app clients.
+service Mcp {
+  // One shared snapshot per connection. An empty list disables external MCP tools.
+  rpc GetServers(google.protobuf.Empty) returns (GetServersResponse);
+}
+
+message GetServersResponse {
+  repeated McpServer servers = 1;
+}
+
+message McpServer {
+  // Unique tool namespace within this snapshot.
+  string id = 1;
+  string url = 2;
+  // Absent for anonymous HTTP. Resolved by Go, never included in model context or logs.
+  optional string bearer_token = 3;
+  // Positive per-operation timeout, in milliseconds.
+  uint64 timeout_ms = 4;
+}

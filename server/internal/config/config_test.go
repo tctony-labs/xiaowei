@@ -1,6 +1,7 @@
 package config
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -163,6 +164,36 @@ func TestDefaultsAndOverrides(t *testing.T) {
 	}
 }
 
+func TestUnknownFieldsWarnAndDoNotChangeConfig(t *testing.T) {
+	cleanOverrides(t)
+	var logs strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	path := configFile(t, validYAML+"  future: private-secret\nnext: {key: private-secret}\n")
+	dotenv := filepath.Join(filepath.Dir(path), ".env")
+	value := []byte("XIAOWEI_DATABASE__NEW=private-secret\n")
+	if err := os.WriteFile(dotenv, value, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XIAOWEI_LLM__NEW", "private-secret")
+	cfg, err := Load(path)
+	if err != nil || cfg.LLM != nil || cfg.Database.Host != "localhost" {
+		t.Fatal("unknown settings affected configuration", err)
+	}
+	output := logs.String()
+	fields := []string{"database.future", "next", "XIAOWEI_DATABASE__NEW", "XIAOWEI_LLM__NEW"}
+	for _, field := range fields {
+		if !strings.Contains(output, field) {
+			t.Errorf("missing warning for %s", field)
+		}
+	}
+	if strings.Count(output, "level=WARN") != len(fields) || strings.Contains(output, "private-") {
+		t.Fatal("unexpected warning count or exposed configuration value")
+	}
+}
+
 func TestInvalidYAML(t *testing.T) {
 	cleanOverrides(t)
 	for _, tc := range []struct {
@@ -171,7 +202,9 @@ func TestInvalidYAML(t *testing.T) {
 	}{
 		{"empty", ""},
 		{"multiple documents", validYAML + "---\nserver: {}\n"},
-		{"unknown", validYAML + "private-password: unknown\n"},
+		{"duplicate unknown", validYAML + "future: 1\nfuture: 2\n"},
+		{"duplicate under unknown", validYAML + "future: [{id: 1, id: 2}]\n"},
+		{"unknown cannot replace required", strings.Replace(validYAML, "password:", "pass:", 1)},
 		{"duplicate", strings.Replace(validYAML, "  host:", "  host: db\n  host:", 1)},
 		{"type", strings.Replace(validYAML, "\"localhost\"", "[private-password]", 1)},
 		{"syntax", validYAML + "server: [private-password\n"},
@@ -394,20 +427,23 @@ func TestBootstrapAdminEnvironment(t *testing.T) {
 			t.Fatal("bootstrap YAML credentials not loaded", err)
 		}
 	})
-	invalid := "auth:\n  bootstrap_admin: {email: admin@example.com, password: private-secret}\n"
-	if _, err := Load(configFile(t, validYAML+invalid)); err == nil ||
-		strings.Contains(err.Error(), "private-secret") {
-		t.Fatal("nested bootstrap credentials were accepted or leaked")
-	}
+	t.Run("misplaced credentials", func(t *testing.T) {
+		cleanOverrides(t)
+		yaml := "auth:\n  bootstrap_admin: {email: admin@example.com, password: private-secret}\n"
+		cfg, err := Load(configFile(t, validYAML+yaml))
+		if err != nil || cfg.BootstrapAdmin != (BootstrapAdmin{}) {
+			t.Fatal("misplaced credentials must be ignored", err)
+		}
+	})
 }
 
-func TestUnknownOverridePaths(t *testing.T) {
+func TestInvalidOverridePaths(t *testing.T) {
 	cleanOverrides(t)
 	path := configFile(t, validYAML)
 	for _, name := range []string{
 		"XIAOWEI_SERVER__TRUSTED_PROXY_CIDRS__0",
 		"XIAOWEI_AUTH__RATE_LIMIT",
-		"XIAOWEI_DATABASE__UNKNOWN",
+		"XIAOWEI_DATABASE__PORT__CHILD",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, "private-secret")

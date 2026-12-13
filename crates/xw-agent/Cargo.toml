@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 xw-agent-rollout = { path = "../xw-agent-rollout" }
 xw-agent-types = { path = "../xw-agent-types" }
 xw-agent-runtime = { path = "../xw-agent-runtime" }

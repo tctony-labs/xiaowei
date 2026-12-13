@@ -56,3 +56,8 @@ pub trait AgentTool: Send + Sync {
         context: &'a dyn ToolContext,
     ) -> ToolFuture<'a, ToolOutput>;
 }
+
+/// A host-scoped snapshot. Implementations must not perform I/O here.
+pub trait DeferredToolSource: Send + Sync {
+    fn tools(&self) -> Vec<(String, std::sync::Arc<dyn AgentTool>)>;
+}

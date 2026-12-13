@@ -92,13 +92,11 @@ if (!process.env.XIAOWEI_WEB_FIXTURE_CHILD) {
       if (body.model === "small" && hangExtraction) return;
       const lastUser = body.messages.findLastIndex((message) => message.role === "user");
       const content = body.messages[lastUser]?.content;
+      // The fixture routes on user text only, excluding the appended time reminder.
       const input =
         typeof content === "string"
-          ? content
-          : (content ?? [])
-              .filter((part) => part.type === "text")
-              .map((part) => part.text)
-              .join("");
+          ? content.split("<system-reminder>")[0].trimEnd()
+          : (content?.find((part) => part.type === "text")?.text ?? "");
       const results = body.messages
         .slice(lastUser + 1)
         .filter((message) => message.role === "tool");

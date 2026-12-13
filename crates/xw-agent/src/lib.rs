@@ -36,7 +36,8 @@ pub use events::{EventSubscription, SubscriptionError};
 pub use interaction_delivery::InteractionSubscription;
 pub use proto_agent_rs::xiaowei::agent as protocol;
 pub use service::AgentService;
-pub use tool_registry::ToolRegistration;
+pub use tool_registry::{ToolExposure, ToolRegistration};
+pub use xw_agent_runtime::tools::DeferredToolSource;
 pub use xw_agent_runtime::tools::{AgentTool, RecoveryPolicy, ToolContext, ToolError, ToolFuture};
 pub use xw_agent_runtime::{
     CancellationToken, GenerationError, GenerationEvent, GenerationFuture, GenerationRequest,
@@ -54,6 +55,8 @@ pub use recovery::{RecoveryState, inspect_recovery, settle_interrupted};
 
 pub use retention::SessionViewing;
 
+mod clock;
+mod discovery;
 mod run_loop;
 mod tool_registry;
 mod workspace;

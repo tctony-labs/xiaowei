@@ -2,9 +2,7 @@ package llm
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sky-valley/pi/ai"
 	pb "github.com/tctony-labs/xiaowei/contracts/out/proto-server-go/gen/xiaowei/llm"
 	"github.com/tctony-labs/xiaowei/server/internal/config"
 	"google.golang.org/protobuf/proto"
@@ -54,6 +53,8 @@ var protocols = []protocol{
 	{
 		config.Responses, "/v1/responses", "Authorization", "Bearer fixture-key",
 		[]string{
+			`{"type":"response.output_item.added","output_index":0,` +
+				`"item":{"id":"msg","type":"message","role":"assistant","content":[]}}`,
 			`{"type":"response.output_text.delta","output_index":0,"delta":"ok"}`,
 			`{"type":"response.completed","response":{"status":"completed",` +
 				`"usage":{"input_tokens":3,"output_tokens":1,"total_tokens":4}}}`,
@@ -104,18 +105,7 @@ func TestProtocolStreams(t *testing.T) {
 					http.Error(w, "private details", http.StatusServiceUnavailable)
 					return
 				}
-				w.Header().Set("Content-Type", "text/event-stream")
-				for _, chunk := range p.chunks {
-					if p.api == config.Messages {
-						var event struct{ Type string }
-						if err := json.Unmarshal([]byte(chunk), &event); err != nil {
-							t.Error(err)
-							return
-						}
-						fmt.Fprintf(w, "event: %s\n", event.Type)
-					}
-					fmt.Fprintf(w, "data: %s\n\n", chunk)
-				}
+				writeEvents(t, w, p.api, p.chunks)
 			}
 			upstream := httptest.NewServer(http.HandlerFunc(handler))
 			defer upstream.Close()
@@ -197,7 +187,8 @@ func TestTextRequest(t *testing.T) {
 	request, err := textRequest(info, &pb.GenerateRequest{Messages: []*pb.ChatMessage{
 		instructions(true, "first"), instructions(false, "second"), user,
 	}})
-	if err != nil || request.System != "second" || len(request.Messages) != 1 {
+	if err != nil || ai.GetCurrentSystemPrompt(request.Messages) != "second" ||
+		len(request.Messages) != 3 {
 		t.Fatal("system update lost", err)
 	}
 	for _, invalid := range []*pb.GenerateRequest{
