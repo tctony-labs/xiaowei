@@ -60,6 +60,29 @@ func TestModelConfiguration(t *testing.T) {
 	}
 }
 
+func TestAuxiliaryModelConfiguration(t *testing.T) {
+	cleanOverrides(t)
+	t.Setenv("XIAOWEI_FIXTURE_KEY", "private")
+	path := configFile(t, validYAML+modelYAML+"  auxiliary_model_id: terra\n")
+	check := func(want string) {
+		t.Helper()
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.LLM.ModelID != "fixture" || cfg.LLM.AuxiliaryModelID != want {
+			t.Fatal("incorrect primary or auxiliary model")
+		}
+	}
+	check("terra")
+	t.Setenv("XIAOWEI_LLM__AUXILIARY_MODEL_ID", "other")
+	check("other")
+	t.Setenv("XIAOWEI_LLM__AUXILIARY_MODEL_ID", "   ")
+	if _, err := Load(path); err == nil {
+		t.Fatal("accepted a whitespace-only auxiliary model")
+	}
+}
+
 func TestModelKeyAndPathOverrides(t *testing.T) {
 	cleanOverrides(t)
 	inline := strings.Replace(modelYAML, "env_key: XIAOWEI_FIXTURE_KEY", "api_key: inline", 1)
@@ -79,8 +102,9 @@ func TestModelKeyAndPathOverrides(t *testing.T) {
 	check("indirect")
 	t.Setenv("XIAOWEI_FIXTURE_KEY", "")
 	check("direct")
-	if _, err := Load(configFile(t, validYAML+inline+"  model_ref: custom\n")); err == nil {
-		t.Fatal("accepted model_ref in YAML")
+	cfg, err := Load(configFile(t, validYAML+inline+"  model_ref: custom\n"))
+	if err != nil || cfg.LLM.ModelID != "fixture" {
+		t.Fatal("obsolete model_ref changed the configured model", err)
 	}
 }
 

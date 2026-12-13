@@ -1,9 +1,11 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use futures_util::stream;
+use tokio::sync::OnceCell;
 use xw_agent::protocol::agent_user_input::Content;
-use xw_agent::{AgentError, AgentService, InputSource, SourceKind};
-use xw_gateway::{CallContext, ErrorCode, GatewayError, uds};
+use xw_agent::{AgentError, AgentHost, AgentService, InputSource, SourceKind, ToolRegistration};
+use xw_agent_tools_web::WebFetch;
+use xw_gateway::{CallContext, Client, ErrorCode, GatewayError, uds};
 
 use crate::{gateway_binding::xiaowei_agent_agent_service as api, host::Host};
 
@@ -28,14 +30,34 @@ fn source() -> InputSource {
     }
 }
 
-fn current(service: &OnceLock<AgentService>) -> Result<&AgentService, GatewayError> {
+fn current(service: &OnceCell<AgentService>) -> Result<&AgentService, GatewayError> {
     service
         .get()
         .ok_or_else(|| GatewayError::new(ErrorCode::NotFound, "session missing"))
 }
 
+// Model configuration and the tool set stay fixed for this UDS connection.
+async fn initialize(client: &Client) -> Result<AgentService, GatewayError> {
+    let host = Arc::new(Host::new(client));
+    let auxiliary = host
+        .get_auxiliary_model_ref()
+        .await
+        .map_err(|_| GatewayError::new(ErrorCode::HandlerError, "auxiliary model lookup failed"))?;
+    let service = AgentService::new(host);
+    if auxiliary.is_some() {
+        let fetch = WebFetch::new().map_err(|_| {
+            GatewayError::new(ErrorCode::HandlerError, "WebFetch initialization failed")
+        })?;
+        service
+            .set_tools(vec![ToolRegistration::new("web.fetch", Arc::new(fetch))])
+            .map_err(failure)?;
+        eprintln!("INFO WebFetch enabled");
+    }
+    Ok(service)
+}
+
 pub fn services() -> uds::Services {
-    let service = Arc::new(OnceLock::new());
+    let service = Arc::new(OnceCell::new());
     let start = service.clone();
     let interrupt = service.clone();
     let subscribe = service.clone();
@@ -48,7 +70,7 @@ pub fn services() -> uds::Services {
                     "unexpected cwd",
                 ));
             }
-            let agent = service.get_or_init(|| AgentService::new(Arc::new(Host::new(&client))));
+            let agent = service.get_or_try_init(|| initialize(&client)).await?;
             agent
                 .create_session_with_source(request, source())
                 .await

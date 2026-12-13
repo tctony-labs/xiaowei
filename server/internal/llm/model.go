@@ -32,12 +32,21 @@ func NewModel(ctx context.Context, cfg *config.LLM) (Model, error) {
 	if err != nil {
 		return Model{}, errors.New("cannot initialize model provider")
 	}
-	slog.Info("Agent model initialized", "api", cfg.API, "model_ref", DefaultModelRef)
-	return textModel(cfg.API, &pb.ModelInfo{
-		ModelRef: DefaultModelRef, ProviderName: cfg.API, Name: cfg.ModelID,
-		Input:         []pb.ModelInput{pb.ModelInput_MODEL_INPUT_TEXT},
-		ContextWindow: float64(cfg.ContextWindow), MaxTokens: float64(cfg.MaxTokens),
-	}, stream), nil
+	build := func(ref, id string) Model {
+		return textModel(cfg.API, &pb.ModelInfo{
+			ModelRef: ref, ProviderName: cfg.API, Name: id,
+			Input:         []pb.ModelInput{pb.ModelInput_MODEL_INPUT_TEXT},
+			ContextWindow: float64(cfg.ContextWindow), MaxTokens: float64(cfg.MaxTokens),
+		}, stream)
+	}
+	model := build(DefaultModelRef, cfg.ModelID)
+	if cfg.AuxiliaryModelID != "" {
+		auxiliary := build("auxiliary", cfg.AuxiliaryModelID)
+		model.Auxiliary = &auxiliary
+	}
+	slog.Info("Agent model initialized", "api", cfg.API, "model_ref", DefaultModelRef,
+		"auxiliary", model.Auxiliary != nil)
+	return model, nil
 }
 
 func newStream(ctx context.Context, cfg config.LLM) (chatStream, error) {
@@ -91,12 +100,15 @@ func textRequest(info *pb.ModelInfo, in *pb.GenerateRequest) (*sdk.Request, erro
 		return nil, &gw.Error{Code: "INVALID_ARGUMENT", Message: "invalid generation limits"}
 	}
 	req := &sdk.Request{Model: info.Name, MaxTokens: limit, Temperature: in.Temperature}
+	invalid := &gw.Error{Code: "INVALID_ARGUMENT", Message: "invalid conversation"}
+	if !applyTools(req, in.Tools, nil) {
+		return nil, invalid
+	}
 	if in.UserText != "" && len(in.Messages) == 0 {
 		req.System = in.SystemPrompt
 		req.Messages = []sdk.Message{sdk.UserText(in.UserText)}
 		return req, nil
 	}
-	invalid := &gw.Error{Code: "INVALID_ARGUMENT", Message: "expected text conversation"}
 	if in.UserText != "" || len(in.Messages) == 0 {
 		return nil, invalid
 	}
@@ -109,7 +121,7 @@ func textRequest(info *pb.ModelInfo, in *pb.GenerateRequest) (*sdk.Request, erro
 		case *pb.ChatMessage_SystemContext:
 			update := m.SystemContext
 			if baseline == update.Baseline || in.SystemPrompt != "" ||
-				len(update.ToolsAdded) > 0 || len(update.ToolsRemoved) > 0 {
+				!applyTools(req, update.ToolsAdded, update.ToolsRemoved) {
 				return nil, invalid
 			}
 			baseline = true
@@ -133,11 +145,13 @@ func textRequest(info *pb.ModelInfo, in *pb.GenerateRequest) (*sdk.Request, erro
 			}
 			req.Messages = append(req.Messages, sdk.UserText(text))
 		case *pb.ChatMessage_Assistant:
-			text, ok := plain(m.Assistant.Content)
-			if !ok {
+			if !appendAssistant(req, m.Assistant.Content) {
 				return nil, invalid
 			}
-			req.Messages = append(req.Messages, sdk.AssistantText(text))
+		case *pb.ChatMessage_ToolResult:
+			if !appendResult(req, m.ToolResult) {
+				return nil, invalid
+			}
 		default:
 			return nil, invalid
 		}

@@ -37,11 +37,13 @@ func source(ctx context.Context, api string, info *pb.ModelInfo,
 		start := time.Now()
 		err := generate(ctx, api, info, stream, request, emit)
 		if err == nil {
-			slog.Info("Model generation completed", "api", api, "duration", time.Since(start))
+			slog.Info("Model generation completed", "api", api, "model_ref", info.ModelRef,
+				"duration", time.Since(start))
 			return
 		}
 		if ctx.Err() != nil {
-			slog.Info("Model generation cancelled", "api", api, "duration", time.Since(start))
+			slog.Info("Model generation cancelled", "api", api, "model_ref", info.ModelRef,
+				"duration", time.Since(start))
 			return
 		}
 		var provider *sdk.ProviderError
@@ -49,8 +51,8 @@ func source(ctx context.Context, api string, info *pb.ModelInfo,
 		if errors.As(err, &provider) {
 			status = provider.HTTPStatus
 		}
-		slog.Warn("Model generation failed", "api", api, "status", status,
-			"duration", time.Since(start))
+		slog.Warn("Model generation failed", "api", api, "model_ref", info.ModelRef,
+			"status", status, "duration", time.Since(start))
 		emit(&pb.GenerateEvent{Event: &pb.GenerateEvent_Failed{
 			Failed: &pb.GenerationFailed{Message: "模型暂时无法回答，请稍后重试"},
 		}})
@@ -74,6 +76,8 @@ func generate(ctx context.Context, api string, info *pb.ModelInfo, stream chatSt
 		return ctx.Err()
 	}
 	var text strings.Builder
+	var tools sdk.Collector
+	var started, ended, argumentBytes int
 	for event, err := range stream(ctx, request) {
 		if err != nil {
 			return err
@@ -90,7 +94,7 @@ func generate(ctx context.Context, api string, info *pb.ModelInfo, stream chatSt
 			}}) {
 				return ctx.Err()
 			}
-			if text.Len()+len(e.Text) > 1<<20 {
+			if text.Len()+argumentBytes+len(e.Text) > 1<<20 {
 				return errors.New("assistant message exceeds limit")
 			}
 			text.WriteString(e.Text)
@@ -99,8 +103,35 @@ func generate(ctx context.Context, api string, info *pb.ModelInfo, stream chatSt
 			}}) {
 				return ctx.Err()
 			}
+		case sdk.ToolCallStart, sdk.ToolCallDelta, sdk.ToolCallEnd, sdk.ToolCallIDChanged:
+			if len(request.Tools) == 0 {
+				return errors.New("unsolicited tool call")
+			}
+			switch part := event.(type) {
+			case sdk.ToolCallStart:
+				started++
+			case sdk.ToolCallEnd:
+				ended++
+			case sdk.ToolCallDelta:
+				argumentBytes += len(part.ArgsFragment)
+				if argumentBytes+text.Len() > 1<<20 {
+					return errors.New("assistant message exceeds limit")
+				}
+			}
+			if err := tools.Add(event); err != nil {
+				return err
+			}
 		case sdk.MessageEnd:
-			if text.Len() == 0 {
+			response, err := tools.Finish(nil)
+			if err != nil || started != ended {
+				return errors.New("incomplete tool calls")
+			}
+			calls := response.ToolCalls()
+			toolUse := e.StopReason == sdk.StopReasonToolUse
+			if len(calls) != started || (len(calls) > 0) != toolUse {
+				return errors.New("inconsistent tool completion")
+			}
+			if text.Len() == 0 && len(calls) == 0 {
 				return errors.New("empty reply")
 			}
 			reason := pb.FinishReason_FINISH_REASON_STOP
@@ -108,19 +139,33 @@ func generate(ctx context.Context, api string, info *pb.ModelInfo, stream chatSt
 			case sdk.StopReasonEndTurn, sdk.StopReasonStopSequence:
 			case sdk.StopReasonMaxTokens:
 				reason = pb.FinishReason_FINISH_REASON_LENGTH
+			case sdk.StopReasonToolUse:
+				reason = pb.FinishReason_FINISH_REASON_TOOL_USE
 			default:
 				return errors.New("unexpected stop reason")
 			}
 			usage := tokenUsage(e.Usage)
-			block := textBlock(text.String())
+			var blocks []*pb.ContentBlock
+			if text.Len() > 0 {
+				block := textBlock(text.String())
+				if !emit(&pb.GenerateEvent{Event: &pb.GenerateEvent_BlockFinished{
+					BlockFinished: &pb.ContentBlockEvent{Block: block},
+				}}) {
+					return ctx.Err()
+				}
+				blocks = append(blocks, block)
+			}
+			signatures, _ := e.Raw.(geminiSignatures)
+			blocks, err = emitToolCalls(calls, signatures, blocks, emit)
+			if err != nil {
+				return err
+			}
 			message := &pb.AssistantMessage{
-				Content: []*pb.ContentBlock{block}, Api: api, Provider: info.ProviderName,
+				Content: blocks, Api: api, Provider: info.ProviderName,
 				ModelId: request.Model, TimestampMs: time.Now().UnixMilli(),
 				Usage: usage, StopReason: reason,
 			}
-			if !emit(&pb.GenerateEvent{Event: &pb.GenerateEvent_BlockFinished{
-				BlockFinished: &pb.ContentBlockEvent{Block: block},
-			}}) || !emit(&pb.GenerateEvent{Event: &pb.GenerateEvent_Usage{Usage: usage}}) {
+			if !emit(&pb.GenerateEvent{Event: &pb.GenerateEvent_Usage{Usage: usage}}) {
 				return ctx.Err()
 			}
 			if !emit(&pb.GenerateEvent{Event: &pb.GenerateEvent_Finished{

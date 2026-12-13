@@ -1,6 +1,6 @@
 # 部署交付
 
-生产使用 CI 发布的镜像和部署包，不在服务器构建源码。当前支持邮箱密码登录、会话刷新／恢复／退出、首次管理员初始化、认证 WebSocket 和无工具文本对话；注册、SMTP及找回密码尚未实现，其完整交付验收由 [server-development](../../.agent/records/active/2026-10-11-server-development.md) 的后续切片跟进。
+生产使用 CI 发布的镜像和部署包，不在服务器构建源码。当前支持邮箱密码登录、会话刷新／恢复／退出、首次管理员初始化、认证 WebSocket 和支持可选网页提取的文本对话；注册、SMTP及找回密码尚未实现，其完整交付验收由 [server-development](../../.agent/records/active/2026-10-11-server-development.md) 的后续切片跟进。
 
 ## 发布链路
 
@@ -35,7 +35,8 @@ flowchart LR
     Bundle --> Compose
     HTTPS["Nginx / HTTPS"] --> Server["127.0.0.1:10001 / server"]
     Compose --> Server
-    Server <-->|Gateway UDS| Agent["Rust Agent · 无外网"]
+    Server <-->|Gateway UDS| Agent["Rust Agent"]
+    Agent -->|WebFetch| Web["HTTPS 网页"]
     Compose --> Agent
     Server --> DB["私有网络 / PostgreSQL"]
 ```
@@ -99,7 +100,7 @@ docker compose --project-name xiaowei --file compose.yaml ps
 
 PostgreSQL 不发布宿主机端口。服务端只发布 `127.0.0.1:10001`，可通过 `services.server.ports` 修改宿主机端口；容器内部固定为 10001。服务端镜像使用 UID 65532，根文件系统只读，移除 Linux capabilities。数据库文件保存在上述 bind 目录，不随容器重建删除；不能删除 data/ 或把 PostgreSQL 主版本升级当作普通应用升级。
 
-Go 监听 `/run/xiaowei/gateway.sock`。独立的 gateway 卷使用 tmpfs，权限为 0700，两端使用 UID 65532。Agent 只读挂载该目录，不连接容器网络，不挂载 Go 配置、密钥或数据库。Go 非正常退出后再次启动会检查同名 socket，仅在连接被拒绝时清理失效节点。
+Go 监听 `/run/xiaowei/gateway.sock`。独立的 gateway 卷使用 tmpfs，权限为 0700，两端使用 UID 65532。Agent 只读挂载该目录，只加入独立的 `agent_egress` 桥接网络，不发布端口，不加入 Go 与数据库所在的网络，也不挂载 Go 配置、密钥或数据库。[WebFetch](../agent/README.md#webfetch) 可以请求容器网络可达的内网 HTTPS 服务。Go 非正常退出后再次启动会检查同名 socket，仅在连接被拒绝时清理失效节点。
 
 Docker JSON 日志每个服务保留 3 个、每个最大 10 MiB。Nginx 模板将日志放在 logs/，日志轮转模板每天轮转并保留 14 份；访问日志不记录 URL、query、请求体或认证头。反代错误日志仍是 Nginx 的标准诊断格式。
 
@@ -253,10 +254,23 @@ docker compose --project-name xiaowei --file compose.yaml exec -T agent \
 
 确认 Go、数据库容器 ID 未改变，Agent 已更换并连接，公网 readiness 正常。账号连接可保持，进行中的回答会中断，内存对话会清空，旧请求不会重放。用户确认可继续对话后清理临时副本。失败时恢复上面保存的两个文件，重新执行同一组命令，只回退 Agent。无需恢复数据库。
 
+### 下次 Go 升级的模型配置迁移
+
+上海环境从 `luna` 升级到支持 `llm.auxiliary_model_id` 的 Go 版本时执行一次。单独更新 Agent 时跳过。复制现有 `config/server.yaml` 作为候选配置，保留 `llm` 中的地址、认证方式和 API 协议，仅在候选副本的 `llm` 下更新以下四项。
+
+```yaml
+  model_id: sol
+  auxiliary_model_id: terra
+  context_window: 400000
+  max_tokens: 32768
+```
+
+使用候选 Go 镜像执行下方预检查。若日志提示忽略 `llm.auxiliary_model_id`，说明该镜像不支持此字段，暂缓本次迁移。检查通过并备份旧配置后再切换。回滚旧镜像时同步恢复旧配置，避免旧版因未知字段而启动失败。首次启用 WebFetch 时同时更新 Go 和 Agent 镜像，在候选 Compose 中按模板将 Agent 的 `network_mode: none` 替换为独立的 `agent_egress` 网络，并保留共享 socket 挂载。上线后通过[网页提取](../agent/README.md#webfetch)验证主模型调用工具、辅助模型提取和最终回答。
+
 ### 常规升级
 
 1. 确认当前运行版本健康，记录镜像 digest 和对应发布信息；若上次升级尚未验收通过，按失败重试处理，保留原回滚点。
-2. 解压本次 run 的部署包到新的 releases/<version>/，阅读配置变更、迁移和兼容性说明。复制现有配置为候选副本，保留用户值，补齐新增文件与必填项、处理改名和删除；不直接用新模板覆盖线上 config/。
+2. 解压本次 run 的部署包到新的 releases/<version>/，阅读配置变更、迁移和兼容性说明。复制现有配置为候选副本，保留用户值，补齐新增文件与必填项、处理改名和删除，按需执行[下次 Go 升级的模型配置迁移](#下次-go-升级的模型配置迁移)。不直接用新模板覆盖线上 config/。
 3. 按镜像拉取与版本核对流程优先使用南大镜像站，核对准确 digest、平台和源码 revision；在候选 compose.yaml 和 release.txt 中保存一致的实际引用及上游来源。使用候选 Compose、环境变量和挂载运行临时容器，仅执行 `--check-config`。不发布端口、不启动依赖、不连接数据库或迁移；检查期间旧服务继续运行。退出码非零则修正候选配置并重试，不能停止旧服务。只以检查退出码 0 判断通过，不能用普通启动命令替代。
 4. 配置检查通过后，按上述备份流程停止旧应用并建立完整回滚点。备份成功才安装候选 Compose、完整配置目录和候选 release.txt，先启动 server 并等到健康，再启动或检查 agent。单独升级 Go 时保留现有 Agent 容器，等待它自动重连。不重建或升级 db。
 5. Agent 检查 readiness 的 HTTP 状态与业务 code、容器状态和安全日志；用户验证登录及已有会话恢复，默认不由 Agent 读取凭据或调用认证接口。单实例切换和备份期间允许短暂停机；技术检查与用户验收均通过后删除 backups/upgrade-pending，保留 latest.tar。用户尚未确认时保留待验收状态和标记。

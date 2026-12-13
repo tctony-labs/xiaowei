@@ -8,7 +8,7 @@
 
 断开后，Agent 等待 100 毫秒再连接。每次失败后等待时间翻倍，最多 5 秒。短暂重启只记录断开和连接成功。断开 5 秒后若仍无法连接 socket，下一次失败会记录原因和重试间隔，此后每 30 秒最多提醒一次。首次启动就无法连接时立即提醒。握手超时和协议错误单独记录。
 
-Go 的 [assistant](../internal/assistant/chat.go) 提供创建、观察、发送、停止四个内部操作。调用方传入可信账号 ID，Go 检查会话归属。Rust 只接收文本，不注册工具。会话订阅先给出快照，随后推送增量和终态。取消订阅不会停止生成，显式停止指定会话和轮次，结果以 `RunCompleted` 为准。
+Go 的 [assistant](../internal/assistant/chat.go) 提供创建、观察、发送、停止四个内部操作。调用方传入可信账号 ID，Go 检查会话归属。Rust 接收文本，按[模型配置](#模型配置)决定是否注册 WebFetch。服务端主会话关闭自动标题生成。会话订阅先给出快照，随后推送增量和终态。取消订阅不会停止生成，显式停止指定会话和轮次，结果以 `RunCompleted` 为准。
 
 [模型服务](../internal/llm/gateway.go) 提供 `GetModelInfo` 和 `Generate`。Go 为每次发送生成随机引用，通过 `StartRun` 交给 Rust。Rust 只在本轮 `Generate` 时回传引用。Go 独立观察本轮执行，终态或断线时释放授权。
 
@@ -20,7 +20,7 @@ Go 的 [assistant](../internal/assistant/chat.go) 提供创建、观察、发送
 
 ## 模型配置
 
-在 Go 的 [server.yaml 模板](../config/server.example.yaml) 中启用顶层 `llm`，填写一个文本模型的 `api`、`base_url`、上游模型名 `model_id`、`context_window` 和 `max_tokens`。Go 创建会话时固定传入 `model_ref = "default"`。Rust 在 `GetModelInfo` 和 `Generate` 中回传该引用。App 不传模型参数，模型密钥只在 Go 端使用。
+在 Go 的 [server.yaml 模板](../config/server.example.yaml) 中启用顶层 `llm`，填写主模型的 `api`、`base_url`、上游模型名 `model_id`、`context_window` 和 `max_tokens`。Go 创建会话时固定传入 `model_ref = "default"`。Rust 在 `GetModelInfo` 和 `Generate` 中回传该引用。App 不传模型参数，模型密钥只在 Go 端使用。
 
 本地可将 `llm.env_key` 设为已有的密钥变量名，Go 先查进程环境，再查同目录的 `.env`。生产可直接填写 `llm.api_key`。两项并存时，先按[配置优先级](../docs/persistence.md#配置加载)合并字段，再使用 `env_key` 指向的非空密钥，否则回退到 `api_key`。未配置 `llm` 时使用内置测试模型。启用模型后若缺少密钥或其他必填项，启动失败。
 
@@ -32,6 +32,12 @@ Go 的 [assistant](../internal/assistant/chat.go) 提供创建、观察、发送
 | `google-generative-ai` | Gemini | `/v1beta/models/{model_id}:streamGenerateContent?alt=sse` |
 
 前三种由 `go-llm` 处理。Gemini 使用 Google Gen AI Go SDK，保留代理地址前缀，将末尾的 `/v1` 替换为 `/v1beta`。所有协议共用文本历史和输出事件转换，生成失败不自动重发。
+
+### WebFetch
+
+在同一 `llm` 下设置可选的 `auxiliary_model_id`，下次启动后，新连接创建首个会话时通过 `GetModelInfo` 查询 `auxiliary`。配置了辅助模型才注册 [WebFetch](../../crates/xw-agent-tools-web/README.md)。主模型和辅助模型共用 API、地址、凭据和模型预算，前者负责决定何时调用工具及组织最终回复，后者只在提取网页内容时使用。提取请求只含网页和提取指令，不带对话历史或工具。主对话和提取共用本轮授权，停止回答时取消正在进行的抓取或提取。
+
+例如发送「请用 WebFetch 读取 https://example.com/ 并给出英文标题」。服务端与桌面端共用 `WebFetch::new()`，使用运行环境的 DNS 和默认 HTTPS 客户端设置，允许访问网络可达的内网地址和自定义端口，仍校验 TLS 证书。生产容器使用[独立网络](../docs/deployment.md#上海部署目录)。
 
 ## 验证
 
@@ -45,3 +51,5 @@ XIAOWEI_TEST_AGENT_BIN="$PWD/target/debug/xiaowei-server-agent" \
     XIAOWEI_TEST_LLM_CONFIG="$PWD/server/config/server.yaml" \
     go -C server test -count=1 -run '^TestLiveModel$' ./internal/assistant
 ```
+
+把上述测试名替换为 `^TestLiveWebFetch$` 可验证网页提取和结果回传。需要配置辅助模型，并能访问测试网页。该测试会请求 example.com 并调用配置的两个模型。

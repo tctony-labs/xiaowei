@@ -225,6 +225,7 @@ impl AgentService {
         let created_at_ms = now_ms()?;
         let id = SessionId::new();
         let mut session = Session::new(id, created_at_ms, config.clone());
+        session.view.auto_title_enabled = self.host.auto_title_enabled();
         session.permission_mode = permission_mode;
         session.view.cwd = crate::workspace::explicit(request.cwd.as_deref())?;
         if session.view.cwd.is_none()

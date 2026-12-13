@@ -12,8 +12,19 @@ import (
 )
 
 type Model struct {
-	Info     *llm.ModelInfo
-	Generate GenerateFunc
+	Info      *llm.ModelInfo
+	Generate  GenerateFunc
+	Auxiliary *Model
+}
+
+func (m *Model) resolve(ref string) *Model {
+	if ref == m.Info.ModelRef {
+		return m
+	}
+	if m.Auxiliary != nil && ref == m.Auxiliary.Info.ModelRef {
+		return m.Auxiliary
+	}
+	return nil
 }
 
 type Grant struct {
@@ -73,10 +84,11 @@ func (s *Service) getModelInfo(_ context.Context, _ *gw.Peer, data, _ []byte) ([
 	if proto.Unmarshal(data, &request) != nil {
 		return nil, &gw.Error{Code: "INVALID_ARGUMENT", Message: "invalid model query"}
 	}
-	if request.ModelRef != s.model.Info.ModelRef {
+	model := s.model.resolve(request.ModelRef)
+	if model == nil {
 		return nil, &gw.Error{Code: "NOT_FOUND", Message: "model unavailable"}
 	}
-	return proto.Marshal(s.model.Info)
+	return proto.Marshal(model.Info)
 }
 
 func (s *Service) open(ctx context.Context, _ *gw.Peer, data []byte) (gw.Source, error) {
@@ -94,16 +106,32 @@ func (s *Service) generateFor(ctx context.Context, ref, data []byte) (gw.Source,
 	if proto.Unmarshal(data, &request) != nil {
 		return nil, &gw.Error{Code: "INVALID_ARGUMENT", Message: "invalid generation request"}
 	}
-	if request.ModelRef != grant.ModelRef || request.ModelRef != s.model.Info.ModelRef {
+	// A live run can ask its configured auxiliary model for text under the same grant.
+	model := s.model.resolve(request.ModelRef)
+	if grant.ModelRef != s.model.Info.ModelRef || model == nil {
 		return nil, &gw.Error{Code: "UNAUTHORIZED", Message: "model not allowed"}
 	}
-	if len(request.Tools) != 0 {
+	if model.Auxiliary == nil && usesTools(&request) {
 		return nil, &gw.Error{Code: "INVALID_ARGUMENT", Message: "tools unavailable"}
 	}
-	for _, message := range request.Messages {
-		if len(message.GetSystemContext().GetToolsAdded()) != 0 || message.GetToolResult() != nil {
-			return nil, &gw.Error{Code: "INVALID_ARGUMENT", Message: "tools unavailable"}
+	return model.Generate(ctx, grant, &request)
+}
+
+func usesTools(req *llm.GenerateRequest) bool {
+	if len(req.Tools) != 0 {
+		return true
+	}
+	for _, msg := range req.Messages {
+		update := msg.GetSystemContext()
+		if msg.GetToolResult() != nil || len(update.GetToolsAdded()) > 0 ||
+			len(update.GetToolsRemoved()) > 0 {
+			return true
+		}
+		for _, block := range msg.GetAssistant().GetContent() {
+			if block.GetToolCall() != nil {
+				return true
+			}
 		}
 	}
-	return s.model.Generate(ctx, grant, &request)
+	return false
 }

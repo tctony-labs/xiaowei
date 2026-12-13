@@ -5039,6 +5039,7 @@ dependencies = [
  "tokio",
  "xw-agent",
  "xw-agent-llm",
+ "xw-agent-tools-web",
  "xw-gateway",
 ]
 

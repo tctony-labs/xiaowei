@@ -3,6 +3,7 @@ package config
 import (
 	"encoding"
 	"fmt"
+	"log/slog"
 	"os"
 	"reflect"
 	"strconv"
@@ -46,7 +47,36 @@ func scalarTag(t reflect.Type) string {
 	return ""
 }
 
-// Reject implicit string conversions, aliases and unknown fields without logging values.
+// Check every mapping, including those inside fields this version will ignore.
+func validateKeys(node *yaml.Node) error {
+	switch node.Kind {
+	case yaml.MappingNode:
+		seen := make(map[string]bool)
+		for i := 0; i < len(node.Content); i += 2 {
+			key := node.Content[i]
+			if key.Kind != yaml.ScalarNode || key.Tag != "!!str" || key.Value == "" {
+				return fmt.Errorf("config has an invalid key (line %d)", key.Line)
+			}
+			if seen[key.Value] {
+				return fmt.Errorf("config has a duplicate key (line %d)", key.Line)
+			}
+			seen[key.Value] = true
+			if err := validateKeys(node.Content[i+1]); err != nil {
+				return err
+			}
+		}
+	case yaml.SequenceNode:
+		for _, child := range node.Content {
+			if err := validateKeys(child); err != nil {
+				return err
+			}
+		}
+	case yaml.AliasNode:
+		return fmt.Errorf("config aliases are unsupported (line %d)", node.Line)
+	}
+	return nil
+}
+
 func validateNode(node *yaml.Node, t reflect.Type, path string) error {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -71,15 +101,14 @@ func validateNode(node *yaml.Node, t reflect.Type, path string) error {
 	if node.Kind != yaml.MappingNode || node.Tag != "!!map" {
 		return fmt.Errorf("config must contain a mapping (line %d)", node.Line)
 	}
-	seen := make(map[int]bool)
 	for i := 0; i < len(node.Content); i += 2 {
 		key := node.Content[i]
-		index := fieldIndex(t, key.Value)
-		if key.Tag != "!!str" || index < 0 || seen[index] {
-			return fmt.Errorf("config has an unknown field or duplicate key (line %d)", key.Line)
-		}
-		seen[index] = true
 		child := strings.TrimPrefix(path+"."+key.Value, ".")
+		index := fieldIndex(t, key.Value)
+		if index < 0 {
+			slog.Warn("ignoring unknown config field", "field", child, "line", key.Line)
+			continue
+		}
 		if err := validateNode(node.Content[i+1], t.Field(index).Type, child); err != nil {
 			return err
 		}
@@ -101,19 +130,29 @@ func applyOverrides(cfg *Config, fileEnv map[string]string) error {
 		}
 	}
 
+apply:
 	for name, value := range overrides {
 		path := strings.TrimPrefix(name, "XIAOWEI_")
 		target := reflect.ValueOf(cfg).Elem()
 		for _, part := range strings.Split(path, "__") {
+			// An unknown override must not enable an optional section such as llm.
+			t := target.Type()
+			if t.Kind() == reflect.Pointer {
+				t = t.Elem()
+			}
+			if t.Kind() != reflect.Struct || scalarTag(t) != "" || part == "" {
+				return fmt.Errorf("invalid config override %s", name)
+			}
+			index := fieldIndex(t, strings.ToLower(part))
+			if index < 0 || part != strings.ToUpper(part) {
+				slog.Warn("ignoring unknown config override", "name", name)
+				continue apply
+			}
 			if target.Kind() == reflect.Pointer {
 				if target.IsNil() {
 					target.Set(reflect.New(target.Type().Elem()))
 				}
 				target = target.Elem()
-			}
-			index := fieldIndex(target.Type(), strings.ToLower(part))
-			if index < 0 || part != strings.ToUpper(part) {
-				return fmt.Errorf("unknown config override %s", name)
 			}
 			target = target.Field(index)
 		}

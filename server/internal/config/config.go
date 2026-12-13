@@ -98,6 +98,9 @@ func Load(path string) (Config, error) {
 	if len(document.Content) != 1 {
 		return Config{}, errors.New("config must contain a mapping")
 	}
+	if err := validateKeys(document.Content[0]); err != nil {
+		return Config{}, err
+	}
 	if err := validateNode(document.Content[0], reflect.TypeFor[Config](), ""); err != nil {
 		return Config{}, err
 	}

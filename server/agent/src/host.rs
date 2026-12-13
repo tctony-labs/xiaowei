@@ -1,6 +1,6 @@
 use xw_agent::{
-    AgentHost, AuxiliaryModelRefFuture, CancellationToken, GenerationFuture, GenerationRequest,
-    ModelInfoFuture,
+    AgentHost, AuxiliaryModelError, AuxiliaryModelRefFuture, CancellationToken, GenerationFuture,
+    GenerationRequest, ModelInfoError, ModelInfoFuture,
 };
 use xw_gateway::{CallContext, Client};
 
@@ -36,8 +36,19 @@ impl AgentHost for Host {
         Box::pin(async move { xw_agent_llm::get_model_info(&client, model_ref).await })
     }
 
+    fn auto_title_enabled(&self) -> bool {
+        false
+    }
+
     fn get_auxiliary_model_ref(&self) -> AuxiliaryModelRefFuture {
-        Box::pin(async { Ok(None) })
+        let info = self.get_model_info("auxiliary".into());
+        Box::pin(async move {
+            match info.await {
+                Ok(model) => Ok(Some(model.model_ref)),
+                Err(ModelInfoError::NotFound) => Ok(None),
+                Err(_) => Err(AuxiliaryModelError::Unavailable),
+            }
+        })
     }
 
     fn generate(

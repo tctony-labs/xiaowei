@@ -55,7 +55,7 @@ func TestCheckConfigRejectsInvalidConfiguration(t *testing.T) {
 		{"missing file", "", "cannot read config file"},
 		{"missing field", "database: {host: localhost, name: test, user: test}", "database.password"},
 		{"invalid type", "database: {port: private-password}", "database.port"},
-		{"unknown field", "private-password: value", "unknown field"},
+		{"duplicate key", "database: {host: localhost, host: private-password}", "duplicate key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.yaml")

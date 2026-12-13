@@ -2,9 +2,7 @@ package llm
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -104,18 +102,7 @@ func TestProtocolStreams(t *testing.T) {
 					http.Error(w, "private details", http.StatusServiceUnavailable)
 					return
 				}
-				w.Header().Set("Content-Type", "text/event-stream")
-				for _, chunk := range p.chunks {
-					if p.api == config.Messages {
-						var event struct{ Type string }
-						if err := json.Unmarshal([]byte(chunk), &event); err != nil {
-							t.Error(err)
-							return
-						}
-						fmt.Fprintf(w, "event: %s\n", event.Type)
-					}
-					fmt.Fprintf(w, "data: %s\n\n", chunk)
-				}
+				writeEvents(t, w, p.api, p.chunks)
 			}
 			upstream := httptest.NewServer(http.HandlerFunc(handler))
 			defer upstream.Close()

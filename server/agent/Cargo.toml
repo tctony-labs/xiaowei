@@ -7,6 +7,7 @@ edition = "2024"
 futures-util = "0.3"
 xw-agent = { path = "../../crates/xw-agent" }
 xw-agent-llm = { path = "../../crates/xw-agent-llm" }
+xw-agent-tools-web = { path = "../../crates/xw-agent-tools-web" }
 xw-gateway = { path = "../../gateway/rust", features = ["uds"] }
 proto-agent-rs = { path = "../../contracts/out/proto-agent-rs" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tokio = { version = "1", features = ["sync", "rt-multi-thread", "macros", "time"] }
