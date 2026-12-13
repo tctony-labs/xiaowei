@@ -134,8 +134,13 @@ node --test scripts/dev/server.test.mjs scripts/dev/pgsql.test.mjs
 生产容器验收另需 Docker Compose v2，在仓库根目录执行，仅使用自己创建的隔离 Compose 项目和临时数据目录：
 
 ```sh
-docker build --platform linux/amd64 --file server/deploy/Dockerfile --tag xiaowei-server:delivery-test .
-XIAOWEI_DEPLOY_TEST_IMAGE=xiaowei-server:delivery-test node server/deploy/verify.mjs
+docker build -f server/deploy/Dockerfile -t xiaowei-server:delivery-test .
+docker build -f server/agent/Dockerfile -t xiaowei-server-agent:delivery-test .
+XIAOWEI_DEPLOY_TEST_IMAGE=xiaowei-server:delivery-test \
+  XIAOWEI_DEPLOY_TEST_AGENT_IMAGE=xiaowei-server-agent:delivery-test \
+  node server/deploy/verify.mjs
 ```
 
-它验证无数据库配置预检查、检查失败保留旧服务、管理员初始化、真实认证 HTTP、重建保留会话、数据库故障 readiness、单份备份、备份失败恢复旧服务、重试保护和数据库恢复。服务端发布仅面向 linux/amd64：手动触发 CI，执行该验收和真实 PostgreSQL race 测试，通过后发布 GHCR 镜像。实际发布与线上验收需由用户发起部署，具体步骤见部署文档。
+本地按 Docker 宿主架构构建。默认使用隔离的流式模型服务，首轮收到文本后单独替换 Agent，检查上游请求取消、旧订阅明确中断、原 WebSocket 的账号访问和新对话，并核对没有重放。还会强制终止 Go，验证原 Agent 重连。如需对真实模型执行两次请求，在上述验收命令中设置 `XIAOWEI_TEST_LLM_CONFIG`，指向包含 `llm` 的 YAML。需安装工作区 JS 依赖并提供对应的密钥环境变量或 `api_key`，调用可能产生费用。测试仅把模型配置写入临时私有目录，备份测试前移除。
+
+验收还覆盖无数据库配置预检查、检查失败保留旧服务、管理员初始化、真实认证 HTTP、重建保留会话、数据库故障 readiness、单份备份、备份失败恢复旧服务、重试保护和数据库恢复。服务端发布仅面向 linux/amd64：手动触发 CI，执行该验收和真实 PostgreSQL race 测试，通过后发布 GHCR 镜像。实际发布与线上验收需由用户发起部署，具体步骤见部署文档。

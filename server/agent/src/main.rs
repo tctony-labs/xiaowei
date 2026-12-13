@@ -11,8 +11,19 @@ const INITIAL_DELAY: Duration = Duration::from_millis(100);
 const MAX_DELAY: Duration = Duration::from_secs(5);
 const WARNING_INTERVAL: Duration = Duration::from_secs(30);
 
+fn main() -> std::io::Result<()> {
+    let ready = std::env::var_os("XIAOWEI_AGENT_READY_FILE").map(PathBuf::from);
+    if std::env::args().nth(1).as_deref() == Some("--healthcheck") {
+        if !ready.is_some_and(|path| path.is_file()) {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    run(ready)
+}
+
 #[tokio::main]
-async fn main() {
+async fn run(ready: Option<PathBuf>) -> std::io::Result<()> {
     let path = std::env::var_os("XIAOWEI_AGENT_SOCKET")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/run/xiaowei/gateway.sock"));
@@ -23,8 +34,14 @@ async fn main() {
         let connect = uds::connect(&path, gateway::services());
         match tokio::time::timeout(Duration::from_secs(5), connect).await {
             Ok(Ok(connection)) => {
+                if let Some(file) = &ready {
+                    std::fs::write(file, [])?;
+                }
                 eprintln!("INFO Agent connected to Go server");
                 connection.closed().await;
+                if let Some(file) = &ready {
+                    std::fs::remove_file(file)?;
+                }
                 delay = INITIAL_DELAY;
                 next_warning = Instant::now() + MAX_DELAY;
                 eprintln!("INFO Agent disconnected from Go server, reconnecting in {delay:?}");

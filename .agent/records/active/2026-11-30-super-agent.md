@@ -6,7 +6,7 @@
 
 ## What
 
-[iOS 客户端](../../../mobile/README.md)已通过登录连接接入无工具多轮对话，并与真实模型完成联调。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接。下一步用 Compose 运行 Go Server 和 Rust Agent 两个镜像，验收 Agent 独立更新。
+[iOS 客户端](../../../mobile/README.md)已通过登录连接接入无工具多轮对话，并与真实模型完成联调。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接。[生产 Compose](../../../server/docs/deployment.md) 分开运行 Go Server 与 Rust Agent，已通过本地独立更新验收。
 
 ## How
 
@@ -52,7 +52,9 @@ flowchart LR
 - [x] S5a 接入认证对话 API，已通过真实登录和独立测试客户端验收。
 - [x] S5a.1 完善本地开发入口，联动启动、独立重启和退出 Go Server 与 Rust Agent。
 - [x] S5b 将 iOS 现有对话界面接到认证响应流，完成真实模型联调。
-- [ ] S6 验收 Compose 分镜像部署和 Agent 独立更新。
+- [x] S6a Go 和 Rust 分镜像构建，CI 支持按组件发布并固定另一端 digest。
+- [x] S6b 隔离 Compose 验证 Agent 独立替换、在途回答中断和原账号连接继续对话。
+- [ ] S6c 部署流程和回滚说明已更新，待远端 CI 与生产验收。
 
 ### Server 实施切片
 
@@ -84,6 +86,8 @@ flowchart LR
 S6 使用真实模型验收，暂按内存会话估算。独立更新不保证恢复历史，若首版要求 Agent 重启后继续原对话，另拆持久化与恢复。工具、任务调度和设备协作不在首版范围内。
 
 ## Outcome
+
+2026-12-13 S6 本地验收通过。[隔离环境](../../../server/README.md#测试与构建)分别使用流式测试服务和真实模型，在首段文本后替换 Agent。原 WebSocket 收到明确中断，保持账号访问并在新会话完成下一轮。测试服务额外核对旧请求已取消且没有重放。强制终止 Go 后能清理失效 socket，原 Agent 自动重连。继续使用内存会话。发布、升级和回滚入口见[部署文档](../../../server/docs/deployment.md)。
 
 2026-12-13 S5b 已完成。[移动端对话](../../../mobile/rust/src/chat.rs)复用登录后的 WebSocket，通过 [NSH Gateway](../../../mobile/README.md#应用内通信)向 iOS 提供发送、观察和停止。iPhone 17 Pro 模拟器使用临时账号、独立数据库和本地配置的真实模型完成多轮对话。切后台中断观察后，服务端继续回答，回前台按快照恢复。手动停止时 Go 确认模型调用已取消，随后可以继续追问，重开 App 仍能恢复对话和停止状态。
 

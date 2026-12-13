@@ -2,7 +2,7 @@
 
 [主记录](../2026-11-30-super-agent.md) · [Personal Agent 总体方向](../../proposed/2026-11-02-personal-agent.md)
 
-**Go 监听，Rust Agent 主动连接。双方共用一条全双工 Unix socket 连接。** Go 管理会话归属和模型调用，Rust 执行无工具的多轮文本对话。两端已通过[模型服务](../../../../server/agent/README.md#模型配置)验证真实文本生成，Go 已接入[认证对话服务](../../../../server/agent/README.md#登录后的对话)，分镜像部署留待 S6。
+**Go 监听，Rust Agent 主动连接。双方共用一条全双工 Unix socket 连接。** Go 管理会话归属和模型调用，Rust 执行无工具的多轮文本对话。两端已通过[模型服务](../../../../server/agent/README.md#模型配置)验证真实文本生成，Go 已接入[认证对话服务](../../../../server/agent/README.md#登录后的对话)，[分镜像编排](../../../../server/docs/deployment.md#单独更新-agent)已通过独立替换验收。
 
 遵循 [Gateway 的依赖方向](../../../../gateway/README.md#依赖方向)，Go Server 和 Rust Agent 各自装配 Gateway 的 UDS 适配器，无需引入小微桌面端组件。复用现有业务 PB、方法路由、流和取消语义。
 

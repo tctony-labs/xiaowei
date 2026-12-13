@@ -1,5 +1,6 @@
 server:
   listen_addr: "0.0.0.0:10001"
+  agent_socket: "/run/xiaowei/gateway.sock"
   # Shanghai host Nginx via Docker. Verify the gateway on other networks.
   trusted_proxy_cidrs:
     - "172.19.0.1/32"

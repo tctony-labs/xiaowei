@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -36,7 +37,11 @@ func wsWrite(t *testing.T, socket *websocket.Conn, header any, payload []byte) {
 
 func wsRead(t *testing.T, socket *websocket.Conn) (map[string]json.RawMessage, []byte) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	timeout := 3 * time.Second
+	if os.Getenv("XIAOWEI_DEPLOY_TEST_PROJECT") != "" {
+		timeout = 45 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	_, body, err := socket.Read(ctx)
 	if err != nil {

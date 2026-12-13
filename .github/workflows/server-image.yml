@@ -1,5 +1,5 @@
 name: Server image
-run-name: Server image (${{ inputs.source_ref }}) by @${{ github.actor }}
+run-name: Server ${{ inputs.component }} (${{ inputs.source_ref }}) by @${{ github.actor }}
 
 on:
   workflow_dispatch:
@@ -8,6 +8,15 @@ on:
         description: Source branch or full commit SHA (deployment skill supplies an immutable SHA)
         required: true
         default: develop
+        type: string
+      component:
+        description: Images to build and publish
+        type: choice
+        options: [both, server, agent]
+        default: both
+        required: true
+      peer_digest:
+        description: Deployed digest of the unchanged component (sha256:...)
         type: string
 
 permissions:
@@ -28,13 +37,35 @@ jobs:
 
       - name: Record immutable source
         id: source
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        env:
+          COMPONENT: ${{ inputs.component }}
+          PEER_DIGEST: ${{ inputs.peer_digest }}
+        run: |
+          case "$COMPONENT" in
+            both) [[ -z "$PEER_DIGEST" ]] ;;
+            server|agent) [[ "$PEER_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] ;;
+            *) exit 1 ;;
+          esac
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   test:
     name: Server and production Compose (amd64)
     needs: resolve
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      server_sha: ${{ steps.pair.outputs.server_sha }}
+      agent_sha: ${{ steps.pair.outputs.agent_sha }}
+      images: ${{ steps.pair.outputs.images }}
+    env:
+      COMPONENT: ${{ inputs.component }}
+      PEER_DIGEST: ${{ inputs.peer_digest }}
+      SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+      XIAOWEI_TEST_DATABASE_URL: >-
+        postgres://xiaowei_test:ci-test-password@127.0.0.1:5432/postgres?sslmode=disable
     services:
       postgres:
         image: postgres:17.9-bookworm
@@ -49,8 +80,6 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 15
-    env:
-      XIAOWEI_TEST_DATABASE_URL: postgres://xiaowei_test:ci-test-password@127.0.0.1:5432/postgres?sslmode=disable
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -78,38 +107,76 @@ jobs:
         working-directory: server
         run: go test -count=1 -race ./... && go vet ./...
 
-      - name: Build native server image
-        run: docker build --file server/deploy/Dockerfile --tag xiaowei-server:ci .
+      - name: Authenticate for the unchanged image
+        if: inputs.component != 'both'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build selected images and pin the other component
+        id: pair
+        run: |
+          images=()
+          for component in server agent; do
+            name=xiaowei-server
+            file=server/deploy/Dockerfile
+            if [[ "$component" == agent ]]; then
+              name=xiaowei-server-agent
+              file=server/agent/Dockerfile
+            fi
+            if [[ "$COMPONENT" == both || "$COMPONENT" == "$component" ]]; then
+              docker build --platform linux/amd64 --provenance=false --file "$file" \
+                --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+                --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+                --tag "$name:ci" .
+              images+=("$name:ci")
+            else
+              ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$name"
+              docker pull --platform linux/amd64 "$ref@$PEER_DIGEST"
+              docker tag "$ref@$PEER_DIGEST" "$name:ci"
+            fi
+            revision=$(docker image inspect "$name:ci" \
+              --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+            echo "${component}_sha=$revision" >> "$GITHUB_OUTPUT"
+          done
+          docker save -o tested.tar "${images[@]}"
+          echo "images=tested-images-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
       - name: Verify standalone production Compose
         env:
           XIAOWEI_DEPLOY_TEST_IMAGE: xiaowei-server:ci
+          XIAOWEI_DEPLOY_TEST_AGENT_IMAGE: xiaowei-server-agent:ci
         run: node server/deploy/verify.mjs
 
+      - name: Pass only tested images to the publisher
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.pair.outputs.images }}
+          path: tested.tar
+          retention-days: 1
+          compression-level: 0
+
   publish:
-    name: Publish amd64 server image
+    name: Publish tested amd64 images
     needs: [resolve, test]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
       packages: write
-    outputs:
-      image: ${{ steps.image.outputs.name }}
-      digest: ${{ steps.build.outputs.digest }}
     steps:
-      - name: Check out repository
+      - name: Check out deployment templates
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
 
-      - name: Select image name
-        id: image
-        shell: bash
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-server" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.test.outputs.images }}
 
       - name: Log in to GHCR
         uses: docker/login-action@v4
@@ -118,38 +185,35 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Prepare image metadata
-        id: metadata
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ steps.image.outputs.name }}
-          flavor: latest=false
-          tags: |
-            type=raw,value=sha-${{ needs.resolve.outputs.sha }}
-          labels: |
-            org.opencontainers.image.revision=${{ needs.resolve.outputs.sha }}
-
-      - name: Build and publish
-        id: build
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: server/deploy/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.metadata.outputs.tags }}
-          labels: ${{ steps.metadata.outputs.labels }}
-          cache-from: type=gha,scope=xiaowei-server
-          cache-to: type=gha,scope=xiaowei-server,mode=max
-
-      - name: Assemble deployment bundle
+      - name: Publish selected images and assemble deployment bundle
         env:
           SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
-          IMAGE: ${{ steps.image.outputs.name }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SERVER_SHA: ${{ needs.test.outputs.server_sha }}
+          AGENT_SHA: ${{ needs.test.outputs.agent_sha }}
+          COMPONENT: ${{ inputs.component }}
+          PEER_DIGEST: ${{ inputs.peer_digest }}
         run: |
+          docker load -i tested.tar
           mkdir -p bundle/config
+          for component in server agent; do
+            name=xiaowei-server
+            output=image.txt
+            if [[ "$component" == agent ]]; then
+              name=xiaowei-server-agent
+              output=agent-image.txt
+            fi
+            repository="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$name"
+            digest="$PEER_DIGEST"
+            if [[ "$COMPONENT" == both || "$COMPONENT" == "$component" ]]; then
+              tag="$repository:sha-$SOURCE_SHA"
+              docker tag "$name:ci" "$tag"
+              docker push "$tag" | tee push.log
+              digest=$(awk '$2 == "digest:" {print $3}' push.log)
+            fi
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "$repository@$digest" > "bundle/$output"
+            printf '%s: `%s@%s`\n' "$component" "$repository" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          done
           cp server/deploy/compose.yaml bundle/compose.yaml
           cp server/deploy/server.example.yaml bundle/config/server.example.yaml
           cp server/deploy/.env.example bundle/config/.env.example
@@ -157,11 +221,17 @@ jobs:
           cp server/deploy/nginx.logrotate bundle/nginx.logrotate
           cp server/deploy/backup.sh bundle/backup.sh
           cp server/docs/deployment.md bundle/README.md
-          printf '%s@%s\n' "$IMAGE" "$DIGEST" > bundle/image.txt
-          printf 'sha=%s\nrun_id=%s\nrun_url=%s\nimage=%s@%s\n' \
-            "$SOURCE_SHA" "$GITHUB_RUN_ID" "$RUN_URL" "$IMAGE" "$DIGEST" > bundle/release.txt
+          {
+            echo "sha=$SOURCE_SHA"
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "component=$COMPONENT"
+            echo "server_sha=$SERVER_SHA"
+            echo "agent_sha=$AGENT_SHA"
+            echo "image=$(cat bundle/image.txt)"
+            echo "agent_image=$(cat bundle/agent-image.txt)"
+          } > bundle/release.txt
           tar -C bundle -czf server-deployment.tar.gz .
-          printf 'Deploy image: `%s@%s`\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload deployment bundle
         uses: actions/upload-artifact@v7

@@ -4,6 +4,7 @@ services:
     image: ghcr.nju.edu.cn/tctony-labs/xiaowei-server@sha256:REPLACE_WITH_PUBLISHED_DIGEST
     command: ["--config", "/etc/xiaowei/server.yaml"]
     volumes:
+      - gateway:/run/xiaowei
       - type: bind
         source: ./config/server.yaml
         target: /etc/xiaowei/server.yaml
@@ -40,6 +41,37 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  agent:
+    image: ghcr.nju.edu.cn/tctony-labs/xiaowei-server-agent@sha256:REPLACE_WITH_AGENT_DIGEST
+    init: true
+    network_mode: none
+    depends_on:
+      server:
+        condition: service_healthy
+    volumes:
+      - gateway:/run/xiaowei:ro
+    environment:
+      XIAOWEI_AGENT_READY_FILE: /tmp/connected
+    tmpfs:
+      - /tmp:uid=65532,gid=65532,mode=0700,size=1m
+    healthcheck:
+      test: ["CMD", "/xiaowei-server-agent", "--healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   db:
     image: postgres:17.9-bookworm
     environment:
@@ -60,3 +92,10 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  gateway:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=65532,gid=65532,mode=0700,size=1m

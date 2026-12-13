@@ -3,9 +3,12 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
+	"os"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -38,8 +41,33 @@ type connection struct {
 	primary map[string]primarySession
 }
 
-func Listen(path string, model llm.Model) (*Server, error) {
+// The Agent keeps the shared volume mounted if Go exits without closing its listener.
+func listenSocket(path string) (*net.UnixListener, error) {
 	listener, err := gw.Listen(path)
+	if !errors.Is(err, syscall.EADDRINUSE) {
+		return listener, err
+	}
+	info, statErr := os.Lstat(path)
+	if statErr != nil || info.Mode()&os.ModeSocket == 0 {
+		return nil, err
+	}
+	probe, dialErr := net.DialTimeout("unix", path, time.Second)
+	if dialErr == nil {
+		probe.Close()
+		return nil, err
+	}
+	if !errors.Is(dialErr, syscall.ECONNREFUSED) {
+		return nil, err
+	}
+	if removeErr := os.Remove(path); removeErr != nil {
+		return nil, removeErr
+	}
+	slog.Warn("Removed stale Agent socket", "path", path)
+	return gw.Listen(path)
+}
+
+func Listen(path string, model llm.Model) (*Server, error) {
+	listener, err := listenSocket(path)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,6 @@
 # 部署交付
 
-生产使用 CI 发布的镜像和部署包，不在服务器构建源码。当前支持邮箱密码登录、会话刷新／恢复／退出、首次管理员初始化及认证 WebSocket；注册、SMTP及找回密码尚未实现，其完整交付验收由 [server-development](../../.agent/records/active/2026-10-11-server-development.md) 的后续切片跟进。
+生产使用 CI 发布的镜像和部署包，不在服务器构建源码。当前支持邮箱密码登录、会话刷新／恢复／退出、首次管理员初始化、认证 WebSocket 和无工具文本对话；注册、SMTP及找回密码尚未实现，其完整交付验收由 [server-development](../../.agent/records/active/2026-10-11-server-development.md) 的后续切片跟进。
 
 ## 发布链路
 
@@ -10,11 +10,19 @@
 
 workflow 仅由 workflow_dispatch 触发，source_ref 默认为 develop。部署技能先解析远端完整 SHA，再将其作为 source_ref 传入；workflow 解析一次后，测试与发布均 checkout 同一 SHA。GitHub run 的 headSha 属于 workflow 版本，实际应用版本以部署包 release.txt 的 sha 和镜像 revision 为准。代码与本地验收不代表已完成远端发布，真实 CI 发布和线上验收仍须在用户发起部署后执行。
 
-仅构建、验收和发布 linux/amd64，不需要 arm64。测试使用 amd64 原生 runner，在专用 PostgreSQL 上执行 Go race／vet，再通过实际生产 Compose 验证配置预检查、空库初始化、登录、刷新、退出、容器重建、数据库故障与备份恢复。通过后发布镜像 `ghcr.io/tctony-labs/xiaowei-server`。
+仅构建、验收和发布 linux/amd64，不需要 arm64。测试使用 amd64 原生 runner，在专用 PostgreSQL 上执行 Go race／vet，再通过实际生产 Compose 验证配置预检查、空库初始化、登录、刷新、退出、容器重建、数据库故障与备份恢复。验收还覆盖回答中替换 Agent、账号连接保持、上游取消、下一轮对话和 Go 异常退出后的重连。发布阶段直接使用验收过的镜像。
+
+| `component` | 本次构建并发布 | `peer_digest` |
+| --- | --- | --- |
+| `both`（默认） | Go 和 Rust 两个独立镜像 | 留空 |
+| `server` | 仅 Go | 当前 Rust 镜像的完整 `sha256:…` |
+| `agent` | 仅 Rust | 当前 Go 镜像的完整 `sha256:…` |
+
+两个仓库分别为 `ghcr.io/tctony-labs/xiaowei-server` 和 `ghcr.io/tctony-labs/xiaowei-server-agent`。单独发布时 CI 从 GHCR 拉取指定的另一端参与验收。首次引入 Agent 必须选择 `both`。单独发布前后核对线上另一端仍为相同 digest。
 
 镜像标签为 `sha-<完整 Git SHA>`，不发布 latest。GHCR 是发布源；部署优先通过南京大学镜像站拉取，固定使用本次 workflow 输出的 digest，仅替换仓库域名。镜像附带源码仓库和版本的 OCI 元信息。首次创建 GHCR package 后需将可见性设为 Public，才能匿名拉取及使用公共镜像站；仓库公开不自动保证 package 公开。
 
-每次发布通过 `server-deployment` workflow artifact 提供 `server-deployment.tar.gz`，不依赖 GitHub Release。部署包包括生产 Compose、配置模板、Nginx／日志轮转模板、备份入口 backup.sh、本文、`image.txt` 和 `release.txt`，不包含源码、真实配置或凭据。Agent 必须关联本次手动触发的 run ID、源码 SHA 与镜像 digest，不使用“最近一次成功”的其他构建产物。所需源码尚未提交或推送时，遵守用户明确授权提交的规则。
+每次发布通过 `server-deployment` workflow artifact 提供 `server-deployment.tar.gz`，不依赖 GitHub Release。部署包包括生产 Compose、配置模板、Nginx／日志轮转模板、备份入口 backup.sh、本文、`image.txt`、`agent-image.txt` 和 `release.txt`，不包含源码、真实配置或凭据。Agent 必须关联本次手动触发的 run ID、源码 SHA 与镜像 digest，不使用“最近一次成功”的其他构建产物。所需源码尚未提交或推送时，遵守用户明确授权提交的规则。
 
 ```mermaid
 flowchart LR
@@ -27,35 +35,41 @@ flowchart LR
     Bundle --> Compose
     HTTPS["Nginx / HTTPS"] --> Server["127.0.0.1:10001 / server"]
     Compose --> Server
+    Server <-->|Gateway UDS| Agent["Rust Agent · 无外网"]
+    Compose --> Agent
     Server --> DB["私有网络 / PostgreSQL"]
 ```
 
 ## 镜像拉取与版本核对
 
-在目标服务器优先使用 `ghcr.nju.edu.cn`，只将 CI 部署包 image.txt 中的 `ghcr.io` 域名替换为该地址，仓库路径和完整 digest 保持不变。[南京大学 GHCR 说明](https://doc.nju.edu.cn/books/e1654/page/ghcr)支持这种域名替换，但没有承诺新版本实时可用；每次发布后都要验证本次准确的 digest，不能使用 latest、旧 tag 或其他版本代替。
+在目标服务器优先使用 `ghcr.nju.edu.cn`，分别将 CI 部署包 image.txt 和 agent-image.txt 中的 `ghcr.io` 域名替换为该地址，仓库路径和完整 digest 保持不变。[南京大学 GHCR 说明](https://doc.nju.edu.cn/books/e1654/page/ghcr)支持这种域名替换，但没有承诺新版本实时可用；每次发布后都要验证本次准确的 digest，不能使用 latest、旧 tag 或其他版本代替。
 
 先核对原始 release.txt 的源码 SHA、run ID 和 image.txt 一致，再在服务器执行完整镜像拉取。以下 `release_dir` 是本次部署包的绝对路径：
 
 ```sh
 set -eu
-upstream_image="$(cat "$release_dir/image.txt")"
-case "$upstream_image" in
-    ghcr.io/tctony-labs/xiaowei-server@sha256:*) ;;
+for file in image.txt agent-image.txt; do
+  upstream_image="$(cat "$release_dir/$file")"
+  case "$file:$upstream_image" in
+    image.txt:ghcr.io/tctony-labs/xiaowei-server@sha256:*) ;;
+    agent-image.txt:ghcr.io/tctony-labs/xiaowei-server-agent@sha256:*) ;;
     *) echo "Unexpected published image reference" >&2; exit 1 ;;
-esac
-deploy_image="ghcr.nju.edu.cn/${upstream_image#ghcr.io/}"
-docker pull --platform linux/amd64 "$deploy_image"
-docker image inspect "$deploy_image" \
-  --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{json .RepoDigests}}'
+  esac
+  deploy_image="ghcr.nju.edu.cn/${upstream_image#ghcr.io/}"
+  docker pull --platform linux/amd64 "$deploy_image"
+  docker image inspect "$deploy_image" --format \
+    '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
+  docker image inspect "$deploy_image" --format '{{json .RepoDigests}}'
+done
 ```
 
-完整 pull 必须成功，检查输出的平台为 linux/amd64、revision 为本次完整源码 SHA、RepoDigests 包含所选仓库地址与 CI 发布的准确 digest。Docker 拉取时校验内容摘要；这里只允许替换域名，不接受镜像站重新打包产生的不同 digest。仅 manifest 可读或镜像站首页可访问不足以通过。所有拉取和核对均在停止旧应用及备份前完成。
+完整 pull 必须成功，检查输出的平台为 linux/amd64、revision 分别匹配 release.txt 的 `server_sha`、`agent_sha`（本次构建的组件还须等于 `sha`）、RepoDigests 包含所选仓库地址与 CI 发布的准确 digest。Docker 拉取时校验内容摘要；这里只允许替换域名，不接受镜像站重新打包产生的不同 digest。仅 manifest 可读或镜像站首页可访问不足以通过。所有拉取和核对均在停止旧应用及备份前完成。
 
-镜像站失败时，保留旧服务并检查具体错误。确认暂时性故障后可重试；仍不可用时回退 image.txt 中的 GHCR 原站引用，重新完整拉取并执行相同核对。原站也失败或持续过慢时，先排查仓库入口和镜像层下载节点，再报告阻塞；不循环重试，不自行更改全局 Docker 代理、DNS 或 hosts，不切换未知镜像站，不使用本机 save／SCP／load 中转。南大镜像地址只用于本服务的完整镜像引用，不能用 Docker Hub 的 registry-mirrors 设置代替。
+镜像站失败时，保留旧服务并检查具体错误。确认暂时性故障后可重试；仍不可用时回退对应文件中的 GHCR 原站引用，重新完整拉取并执行相同核对。原站也失败或持续过慢时，先排查仓库入口和镜像层下载节点，再报告阻塞；不循环重试，不自行更改全局 Docker 代理、DNS 或 hosts，不切换未知镜像站，不使用本机 save／SCP／load 中转。南大镜像地址只用于本服务的完整镜像引用，不能用 Docker Hub 的 registry-mirrors 设置代替。
 
-发布目录 `releases/<version>/` 中的 image.txt 和 release.txt 保留 CI 原文。候选 compose.yaml 的 `services.server.image` 填入已验证的实际引用；候选 release.txt 保留原始 sha、run_id、run_url，将 `image=` 改为同一实际引用，并增加 `upstream_image=` 保存原始 GHCR 引用。使用镜像站时两者只允许域名不同，回退原站时两者相同。首次部署在服务根目录准备这份运行元信息；升级先在候选目录准备，升级前备份成功后才安装到服务根目录。
+发布目录 `releases/<version>/` 保留 CI 原文。候选 compose.yaml 的 `services.server.image`、`services.agent.image` 填入已验证的实际引用。候选 release.txt 保留原始源码版本、组件和 run 信息，将 `image=`、`agent_image=` 改为对应的实际引用，增加 `upstream_image=`、`upstream_agent_image=` 保存原始 GHCR 引用。使用镜像站时两者只允许域名不同，回退原站时两者相同。首次部署在服务根目录准备这份运行元信息；升级先在候选目录准备，升级前备份成功后才安装到服务根目录。
 
-backup.sh 核对运行容器的镜像引用、Compose 配置和运行 release.txt 的 `image=` 完全一致，原有检查继续保留；不要只改 compose.yaml 或拿 CI 原始 release.txt 覆盖运行元信息。回滚恢复备份中的整套配置和 release.txt，保留其实际镜像引用；不要在恢复时自动改写镜像来源。
+backup.sh 核对运行容器的镜像引用、Compose 配置和运行 release.txt 的 `image=` 和 `agent_image=` 逐一匹配，原有检查继续保留；不要只改 compose.yaml 或拿 CI 原始 release.txt 覆盖运行元信息。回滚恢复备份中的整套配置和 release.txt，保留其实际镜像引用；不要在恢复时自动改写镜像来源。
 
 ## 上海部署目录
 
@@ -64,8 +78,8 @@ backup.sh 核对运行容器的镜像引用、Compose 配置和运行 release.tx
 ```text
 /data/xiaowei/
 ├── compose.yaml             # 0600，镜像、端口、挂载与 PostgreSQL 初始化配置
-├── release.txt              # 当前源码 SHA、CI run、实际 image 与 upstream_image
-├── releases/<version>/       # 解压的部署包及对应 image.txt
+├── release.txt              # 两端源码 SHA、CI run、实际镜像和上游引用
+├── releases/<version>/       # 原始部署包和两个镜像引用
 ├── config/                  # 0700，宿主机仅部署用户可进入
 │   ├── server.yaml           # Go 主配置，可包含凭据
 │   └── .env                  # Go 的可选覆盖项，可留空
@@ -84,6 +98,8 @@ docker compose --project-name xiaowei --file compose.yaml ps
 ```
 
 PostgreSQL 不发布宿主机端口。服务端只发布 `127.0.0.1:10001`，可通过 `services.server.ports` 修改宿主机端口；容器内部固定为 10001。服务端镜像使用 UID 65532，根文件系统只读，移除 Linux capabilities。数据库文件保存在上述 bind 目录，不随容器重建删除；不能删除 data/ 或把 PostgreSQL 主版本升级当作普通应用升级。
+
+Go 监听 `/run/xiaowei/gateway.sock`。独立的 gateway 卷使用 tmpfs，权限为 0700，两端使用 UID 65532。Agent 只读挂载该目录，不连接容器网络，不挂载 Go 配置、密钥或数据库。Go 非正常退出后再次启动会检查同名 socket，仅在连接被拒绝时清理失效节点。
 
 Docker JSON 日志每个服务保留 3 个、每个最大 10 MiB。Nginx 模板将日志放在 logs/，日志轮转模板每天轮转并保留 14 份；访问日志不记录 URL、query、请求体或认证头。反代错误日志仍是 Nginx 的标准诊断格式。
 
@@ -104,7 +120,7 @@ chmod 700 config
 chmod 644 config/server.yaml config/.env
 ```
 
-按[镜像拉取与版本核对](#镜像拉取与版本核对)选择并验证本次 digest 的实际引用，填入 compose.yaml 的 `services.server.image`，并将根目录 release.txt 整理为对应的运行元信息。在 compose.yaml 的 `services.db.environment.POSTGRES_PASSWORD` 和 server.yaml 的 `database.password` 填入同一个随机密码。Compose 字符串中的字面量 `$` 写成 `$$`，Go YAML 中保留原值。首个管理员的邮箱及初始密码由用户直接在服务器填写，Agent 默认不读取密码或在本机留存凭据。数据库名、用户与密码只在空 PostgreSQL 目录初始化时创建；修改已有环境变量不会修改数据库账号密码。生产模板不包含默认密码。
+按[镜像拉取与版本核对](#镜像拉取与版本核对)选择并验证本次 digest 的实际引用，填入 compose.yaml 的 `services.server.image` 和 `services.agent.image`，并将根目录 release.txt 整理为对应的运行元信息。在 compose.yaml 的 `services.db.environment.POSTGRES_PASSWORD` 和 server.yaml 的 `database.password` 填入同一个随机密码。Compose 字符串中的字面量 `$` 写成 `$$`，Go YAML 中保留原值。首个管理员的邮箱及初始密码由用户直接在服务器填写，Agent 默认不读取密码或在本机留存凭据。数据库名、用户与密码只在空 PostgreSQL 目录初始化时创建；修改已有环境变量不会修改数据库账号密码。生产模板不包含默认密码。
 
 宿主机用 0700 的 config 目录限制访问。两个配置文件各自绑定到容器，允许容器内的非特权 UID 65532 读取。保存或复制文件后核对父目录与文件权限。compose.yaml 含数据库密码，不能提交或公开其展开结果。
 
@@ -116,7 +132,9 @@ docker compose --project-name xiaowei --file compose.yaml up --detach --wait --w
 docker compose --project-name xiaowei --file compose.yaml ps
 ```
 
-`--wait` 依赖容器内 `/xiaowei-healthcheck`：探针 POST 请求容器内部的 `/api/Health/Ready`，要求同时返回 HTTP 200 与整数 code 0；数据库不可用时，即使 HTTP 200 也会返回非零退出码。探针不读取配置或凭据，不启动应用。未配置服务器 YAML、迁移失败或初始化失败时不会开放 HTTP。
+Go 健康检查使用容器内 `/xiaowei-healthcheck`：探针 POST 请求容器内部的 `/api/Health/Ready`，要求同时返回 HTTP 200 与整数 code 0；数据库不可用时，即使 HTTP 200 也会返回非零退出码。探针不读取配置或凭据，不启动应用。未配置服务器 YAML、迁移失败或初始化失败时不会开放 HTTP。
+
+Agent 等 Go 健康后启动，Gateway 握手完成才通过 `/xiaowei-server-agent --healthcheck`。Go 的 readiness 不依赖 Agent。两项检查都不验证模型密钥和供应商可用性。需要真实对话时，在 Go 的 server.yaml 中填写 [llm 配置](../agent/README.md#模型配置)。省略 llm 会使用内置测试模型并记录警告。
 
 管理员登录由用户验证。初始化后保留 config/.env 中两项 `XIAOWEI_BOOTSTRAP_ADMIN__*` 及“仅首次初始化使用”的注释，不自动删除或改写。数据库已有初始化标记时会跳过初始化，后续修改这些变量不会重置已有密码，变量值也不代表当前登录密码。具体事务和密码规则见 [首次管理员初始化](authentication.md#首次管理员初始化)。
 
@@ -203,7 +221,7 @@ docker compose --project-name xiaowei --file compose.yaml up \
   --detach --no-deps --wait --wait-timeout 120 server
 ```
 
-逐步检查退出码，任何失败都停止后续操作，保留回滚备份并排查；恢复成功后才启动旧 server，期间不开放业务接口。不能在恢复前把故障数据写入 latest.tar。普通升级不改变 PostgreSQL 主版本、数据库身份或凭据，恢复配置必须与仍运行的 db 对应。数据库恢复要求它独占该应用的数据库，不能对共享业务数据库执行上述命令。验收后删除 upgrade-pending 和本次临时恢复目录。
+逐步检查退出码，任何失败都停止后续操作，保留回滚备份并排查；恢复成功后才启动旧 server，旧清单包含 Agent 时随后恢复该版本的 Agent，期间不开放业务接口。不能在恢复前把故障数据写入 latest.tar。普通升级不改变 PostgreSQL 主版本、数据库身份或凭据，恢复配置必须与仍运行的 db 对应。数据库恢复要求它独占该应用的数据库，不能对共享业务数据库执行上述命令。验收后删除 upgrade-pending 和本次临时恢复目录。
 
 恢复后验证用户、设备和会话，确认 /api/Health/Ready 的 code 0；备份内未失效的会话也随数据库恢复。恢复演练使用隔离数据库，不在生产库做破坏性演练。若新版本已接受业务写入，恢复会丢失备份后的数据，必须先说明具体影响并取得确认。
 
@@ -220,31 +238,44 @@ docker compose --project-name xiaowei --file compose.yaml up \
 | `XIAOWEI_TRUSTED_PROXY_CIDRS` | server.yaml 的 `server.trusted_proxy_cidrs`，核对实际 Docker 网关 |
 | 管理员、监听、认证、限流等覆盖 | 依照[旧变量迁移](persistence.md#从旧配置升级)改为双下划线键名，保留管理员初始化记录和注释 |
 
-核对 server.yaml 的 `server.listen_addr`、`database.host`、`port` 和 `ssl_mode`。旧 Compose 曾直接注入这些值，新模板由 Go 从文件加载。按[首次部署](#首次部署)设置候选文件权限。首次升级备份脚本会识别旧镜像变量，仍按原清单解析旧配置。若回滚到旧版本，恢复旧文件后执行旧版 Compose 命令，补回 `--env-file config/.env`。
+在 server.yaml 中补充 `server.agent_socket: /run/xiaowei/gateway.sock`，核对 `server.listen_addr`、`database.host`、`port` 和 `ssl_mode`。旧 Compose 曾直接注入这些值，新模板由 Go 从文件加载。按[首次部署](#首次部署)设置候选文件权限。首次升级备份脚本会识别旧镜像变量，仍按原清单解析旧配置。若回滚到旧版本，恢复旧文件后执行旧版 Compose 命令，补回 `--env-file config/.env`。
+
+### 单独更新 Agent
+
+仅当 Go、配置和数据库完全不变、协议兼容且没有待验收升级时使用。构建选择 `agent`。核对两端镜像、版本和当前容器 ID。在私有目录保存当前 compose.yaml 和 release.txt，用当前清单生成候选文件，只替换 Agent 引用并更新版本信息。保留 Go 的实际引用，检查候选配置后安装这两个文件。不要执行停写备份脚本或重建 Go、数据库。
+
+```sh
+docker compose --project-name xiaowei --file compose.yaml up \
+  --detach --no-deps --force-recreate --wait --wait-timeout 120 agent
+docker compose --project-name xiaowei --file compose.yaml exec -T agent \
+  /xiaowei-server-agent --healthcheck
+```
+
+确认 Go、数据库容器 ID 未改变，Agent 已更换并连接，公网 readiness 正常。账号连接可保持，进行中的回答会中断，内存对话会清空，旧请求不会重放。用户确认可继续对话后清理临时副本。失败时恢复上面保存的两个文件，重新执行同一组命令，只回退 Agent。无需恢复数据库。
 
 ### 常规升级
 
 1. 确认当前运行版本健康，记录镜像 digest 和对应发布信息；若上次升级尚未验收通过，按失败重试处理，保留原回滚点。
 2. 解压本次 run 的部署包到新的 releases/<version>/，阅读配置变更、迁移和兼容性说明。复制现有配置为候选副本，保留用户值，补齐新增文件与必填项、处理改名和删除；不直接用新模板覆盖线上 config/。
 3. 按镜像拉取与版本核对流程优先使用南大镜像站，核对准确 digest、平台和源码 revision；在候选 compose.yaml 和 release.txt 中保存一致的实际引用及上游来源。使用候选 Compose、环境变量和挂载运行临时容器，仅执行 `--check-config`。不发布端口、不启动依赖、不连接数据库或迁移；检查期间旧服务继续运行。退出码非零则修正候选配置并重试，不能停止旧服务。只以检查退出码 0 判断通过，不能用普通启动命令替代。
-4. 配置检查通过后，按上述备份流程停止旧应用并建立完整回滚点。备份成功才安装候选 Compose、完整配置目录和候选 release.txt，使用新镜像启动 server。只更新 server，不重建或升级 db。
+4. 配置检查通过后，按上述备份流程停止旧应用并建立完整回滚点。备份成功才安装候选 Compose、完整配置目录和候选 release.txt，先启动 server 并等到健康，再启动或检查 agent。单独升级 Go 时保留现有 Agent 容器，等待它自动重连。不重建或升级 db。
 5. Agent 检查 readiness 的 HTTP 状态与业务 code、容器状态和安全日志；用户验证登录及已有会话恢复，默认不由 Agent 读取凭据或调用认证接口。单实例切换和备份期间允许短暂停机；技术检查与用户验收均通过后删除 backups/upgrade-pending，保留 latest.tar。用户尚未确认时保留待验收状态和标记。
 
 候选目录包含新 Compose 和合并后的 config/；使用绝对路径 candidate_dir，确保相对挂载基于该目录。下列检查在旧服务运行期间执行，run 不加 --service-ports：
 
 ```sh
 docker compose --project-name xiaowei --project-directory "$candidate_dir" \
-  --file "$candidate_dir/compose.yaml" pull server
+  --file "$candidate_dir/compose.yaml" pull server agent
 docker compose --project-name xiaowei --project-directory "$candidate_dir" \
   --file "$candidate_dir/compose.yaml" run \
   --rm --no-deps -T server --check-config --config /etc/xiaowei/server.yaml
 ```
 
-首次部署和候选检查均使用配置文件中的值；部署 shell 不应额外设置 XIAOWEI_*／COMPOSE_* 变量覆盖它们。正式切换后，通过服务根目录的 Compose 执行 `up --detach --no-deps --wait --wait-timeout 120 server`。每一步失败即停止推进，保留对应回滚点。
+首次部署和候选检查均使用配置文件中的值；部署 shell 不应额外设置 XIAOWEI_*／COMPOSE_* 变量覆盖它们。正式切换后，通过服务根目录的 Compose 依次执行 `up --detach --no-deps --wait --wait-timeout 120 server` 和 `up --detach --no-deps --wait --wait-timeout 120 agent`，复核 Agent 探针。每一步失败即停止推进，保留对应回滚点。
 
 配置检查只覆盖已实现的静态校验，不保证数据库或外部服务连通。管理员初始化变量目前只检查是否成对填写；邮箱和密码格式在实际首次初始化时检查，`--check-config` 成功不保证初始化成功。新增配置文件必须同时纳入加载、校验和部署挂载；遗漏才会在替换旧服务之前被检查发现。数据库迁移在监听 HTTP 前执行，失败时不能通过删库重新部署来处理。
 
-升级失败时，先停止新 server 并检查迁移状态。仅在旧镜像兼容当前数据库结构时，才直接恢复旧 digest、配置及 Compose 并重建 server；否则使用本次升级前备份恢复配套数据库和旧版本。迁移不会自动降级，不能把任意旧镜像当作安全回滚方案。回滚后重新检查健康和登录，确认恢复成功后再规划下一次升级。
+升级失败时，先停止新 server 并检查迁移状态。回滚到无 Agent 的旧版时，在换回旧清单前用新清单执行 `docker compose --project-name xiaowei --file compose.yaml rm --stop --force agent`。仅在旧镜像兼容当前数据库结构时，才直接恢复旧 digest、配置及 Compose 并重建 server；否则使用本次升级前备份恢复配套数据库和旧版本。迁移不会自动降级，不能把任意旧镜像当作安全回滚方案。回滚后重新检查健康和登录，确认恢复成功后再规划下一次升级。
 
 ## 明确要求清库后重新初始化
 
@@ -258,8 +289,10 @@ docker compose --project-name xiaowei --project-directory "$candidate_dir" \
 
 ```sh
 docker compose --project-name xiaowei --file compose.yaml ps
-docker compose --project-name xiaowei --file compose.yaml logs --tail 100 server
+docker compose --project-name xiaowei --file compose.yaml logs --tail 100 server agent
 docker compose --project-name xiaowei --file compose.yaml exec -T server /xiaowei-healthcheck
+docker compose --project-name xiaowei --file compose.yaml exec -T agent \
+  /xiaowei-server-agent --healthcheck
 ```
 
 `stop` 和普通容器重建保留 data/。不要删除 PostgreSQL 数据目录。TLS 证书仍由服务器既有续期流程维护，更新证书后重载 Nginx。

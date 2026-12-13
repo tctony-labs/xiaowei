@@ -183,6 +183,8 @@ HTTP／WebSocket 接入层负责协议适配，账号规则在 `server/internal/
 
 ## Outcome
 
+2026-12-13 [Super Agent S6](2026-11-30-super-agent.md#outcome) 将[部署交付](../../../server/docs/deployment.md)扩展为两个镜像。Go 保留账号、认证连接、模型配置与数据库边界。仅更新 Agent 时无需停止 Go 或恢复数据库。
+
 2026-12-13 [Super Agent S5a.1](2026-11-30-super-agent.md#outcome) 已将 Rust Agent 接入 [本地开发入口](../../../server/README.md#本地开发)，共享 PostgreSQL 的管理方式不变。
 
 2026-12-13 [Super Agent S5a](2026-11-30-super-agent.md#outcome) 复用既有账号、认证连接和 WS 响应流。共享 API 注册新增仅限认证 WS 的服务端流类型，一元方法维持原 HTTP／WS 规则。未启用 Agent 时登录、健康检查和网络导出保持原样。真实 PostgreSQL 下的认证、HTTP 与 WebSocket 回归通过。

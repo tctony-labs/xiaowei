@@ -123,3 +123,37 @@ func TestAgentConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRestartWithExistingSocket(t *testing.T) {
+	path := socketPath(t)
+	old, err := gw.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.SetUnlinkOnClose(false)
+	defer old.Close()
+
+	if other, err := Listen(path, llm.TestModel()); err == nil {
+		other.Close()
+		t.Fatal("replaced an active listener")
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := Listen(path, llm.TestModel())
+	if err != nil {
+		t.Fatalf("failed to reclaim a stale socket: %v", err)
+	}
+	restarted.Close()
+
+	if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if other, err := Listen(path, llm.TestModel()); err == nil {
+		other.Close()
+		t.Fatal("replaced a regular file")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "keep" {
+		t.Fatal("changed a regular file")
+	}
+}
