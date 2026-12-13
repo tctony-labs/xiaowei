@@ -204,6 +204,7 @@ impl Endpoint {
             return Err(wire::invalid("stream contract mismatch"));
         }
         check_size(&payload, None)?;
+        crate::CallContext::check_reference(context.reference())?;
         let policy = entry
             .policy
             .as_ref()

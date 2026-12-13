@@ -180,16 +180,28 @@ impl CallContext {
     }
 
     #[cfg(any(feature = "nsh", all(unix, feature = "uds")))]
+    pub(crate) fn check_reference(reference: &[u8]) -> Result<(), GatewayError> {
+        if reference.len() > 64 << 10 {
+            return Err(GatewayError::new(
+                ErrorCode::ResourceExhausted,
+                "context reference too large",
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(any(feature = "nsh", all(unix, feature = "uds")))]
     pub(crate) fn inbound(&self, route: &str, reference: Vec<u8>) -> Result<Self, GatewayError> {
         if reference.is_empty() {
             return Ok(self.clone());
         }
-        if reference.len() > 64 << 10 || !self.0.references.contains(route) {
+        if !self.0.references.contains(route) {
             return Err(GatewayError::new(
                 ErrorCode::Unauthorized,
                 "unknown context",
             ));
         }
+        Self::check_reference(&reference)?;
         Ok(self.clone().with_reference(reference))
     }
 

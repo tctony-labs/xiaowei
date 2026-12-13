@@ -2,14 +2,20 @@ package assistant
 
 import (
 	"context"
+	"errors"
+	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	pb "github.com/tctony-labs/xiaowei/contracts/out/proto-gateway-go/gen/gateway"
 	agent "github.com/tctony-labs/xiaowei/contracts/out/proto-server-go/gen/xiaowei"
 	model "github.com/tctony-labs/xiaowei/contracts/out/proto-server-go/gen/xiaowei/llm"
 	gw "github.com/tctony-labs/xiaowei/gateway/go"
 	"github.com/tctony-labs/xiaowei/server/internal/llm"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 const (
@@ -290,4 +296,384 @@ func TestRunContextRequiredOnlyOnStart(t *testing.T) {
 	if len(watch(t, ctx, s, "alice", session.SessionId).Snapshot.Runs) != 0 {
 		t.Fatal("invalid input changed session")
 	}
+}
+
+type startHandler func(
+	ctx context.Context, ref []byte, req *agent.StartRunRequest,
+) (*agent.StartRunResponse, error)
+
+type subscribeHandler func(
+	ctx context.Context, req *agent.SubscribeSessionRequest,
+) (gw.Source, error)
+
+type fakeHandlers struct {
+	start     startHandler
+	subscribe subscribeHandler
+}
+
+func connectFakeAgent(
+	t *testing.T, handlers fakeHandlers,
+) (*Server, *gw.Peer, *pb.Route, context.Context) {
+	t.Helper()
+	path := socketPath(t)
+	s, err := Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Cleanup(cancel)
+
+	agentMethods := agent.File_xiaowei_agent_proto.Services().ByName("Agent").Methods()
+	llmMethods := model.File_xiaowei_llm_llm_proto.Services().ByName("Llm").Methods()
+	generateRoute := gw.RouteFor(llmMethods.ByName("Generate"))
+	getInfoRoute := gw.RouteFor(llmMethods.ByName("GetModelInfo"))
+
+	reg := func(name protoreflect.Name) *pb.RouteRegistration {
+		return &pb.RouteRegistration{
+			Route:          gw.RouteFor(agentMethods.ByName(name)),
+			Kind:           pb.MethodKind_METHOD_KIND_UNARY,
+			MaxConcurrency: 16,
+			TimeoutMs:      5000,
+		}
+	}
+	subReg := &pb.RouteRegistration{
+		Route:          gw.RouteFor(agentMethods.ByName("SubscribeSession")),
+		Kind:           pb.MethodKind_METHOD_KIND_SERVER_STREAMING,
+		MaxConcurrency: 16,
+		TimeoutMs:      5000,
+		StreamPolicy:   gw.DefaultStreamPolicy(),
+	}
+
+	peer, err := gw.Connect(ctx, path, gw.Services{
+		Exports: []gw.Method{
+			{
+				Registration: reg("CreateSession"),
+				Handle: func(_ context.Context, _ *gw.Peer, _ []byte, _ []byte) ([]byte, error) {
+					return proto.Marshal(&agent.CreateSessionResponse{
+						Session: &agent.AgentSession{
+							SessionId:    "session-1",
+							Config:       &agent.AgentModelConfig{ModelRef: llm.ModelRef},
+							ModelName:    "Test Text",
+							ProviderName: "test",
+						},
+					})
+				},
+			},
+			{
+				Registration:     reg("StartRun"),
+				AcceptContextRef: true,
+				Handle: func(ctx context.Context, _ *gw.Peer, data, _ []byte) ([]byte, error) {
+					var req agent.StartRunRequest
+					if err := proto.Unmarshal(data, &req); err != nil {
+						return nil, err
+					}
+					resp, err := handlers.start(ctx, gw.ContextRef(ctx), &req)
+					if err != nil {
+						return nil, err
+					}
+					return proto.Marshal(resp)
+				},
+			},
+			{
+				Registration: reg("InterruptRun"),
+				Handle: func(_ context.Context, _ *gw.Peer, _ []byte, _ []byte) ([]byte, error) {
+					return proto.Marshal(&agent.InterruptRunResponse{})
+				},
+			},
+			{
+				Registration: subReg,
+				Open: func(ctx context.Context, _ *gw.Peer, data []byte) (gw.Source, error) {
+					var req agent.SubscribeSessionRequest
+					if err := proto.Unmarshal(data, &req); err != nil {
+						return nil, err
+					}
+					return handlers.subscribe(ctx, &req)
+				},
+			},
+		},
+		Required: []gw.Requirement{
+			{Route: getInfoRoute},
+			{Route: generateRoute, Kind: pb.MethodKind_METHOD_KIND_SERVER_STREAMING},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(peer.Close)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for s.current() == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("fake agent did not connect")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return s, peer, generateRoute, ctx
+}
+
+func openGenerate(
+	ctx context.Context, peer *gw.Peer, route *pb.Route, ref []byte,
+) error {
+	payload, err := proto.Marshal(&model.GenerateRequest{
+		ModelRef: llm.ModelRef,
+		Messages: []*model.ChatMessage{{
+			Message: &model.ChatMessage_User{
+				User: &model.UserMessage{
+					Content: []*model.ContentBlock{{
+						Content: &model.ContentBlock_Text{
+							Text: &model.TextContent{Text: "hello"},
+						},
+					}},
+				},
+			},
+		}},
+	})
+	if err != nil {
+		return err
+	}
+	stream, err := peer.Open(ctx, &pb.Call{
+		Route:      route,
+		Payload:    payload,
+		ContextRef: ref,
+	})
+	if err != nil {
+		return err
+	}
+	stream.Cancel()
+	return nil
+}
+
+func waitGrantRevoked(
+	t *testing.T, ctx context.Context, peer *gw.Peer, route *pb.Route, ref []byte,
+) {
+	t.Helper()
+	for {
+		err := openGenerate(ctx, peer, route, ref)
+		var failure *gw.Error
+		if errors.As(err, &failure) && failure.Code == "UNAUTHORIZED" {
+			return
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("grant was not revoked before deadline; last err=%v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func snapshotEvent(id string, runs ...*agent.AgentRun) ([]byte, error) {
+	return proto.Marshal(&agent.AgentEvent{
+		Payload: &agent.AgentEvent_SubscriptionReady{
+			SubscriptionReady: &agent.SubscriptionReady{
+				Session: &agent.AgentSession{SessionId: id, Runs: runs},
+			},
+		},
+	})
+}
+
+func completedEvent(runID, inputID string) ([]byte, error) {
+	return proto.Marshal(&agent.AgentEvent{
+		Payload: &agent.AgentEvent_RunCompleted{
+			RunCompleted: &agent.RunCompleted{
+				Run: &agent.AgentRun{
+					RunId:   runID,
+					InputId: inputID,
+					Status:  completed,
+				},
+			},
+		},
+	})
+}
+
+func TestStartCancellationAfterSubmissionKeepsGrant(t *testing.T) {
+	startReceived := make(chan []byte, 1)
+	releaseStart := make(chan struct{})
+	watching := make(chan struct{})
+	completeRun := make(chan struct{})
+
+	s, peer, generateRoute, ctx := connectFakeAgent(t, fakeHandlers{
+		start: func(
+			_ context.Context, ref []byte, req *agent.StartRunRequest,
+		) (*agent.StartRunResponse, error) {
+			copied := append([]byte(nil), ref...)
+			startReceived <- copied
+			<-releaseStart
+			return &agent.StartRunResponse{
+				Run: &agent.AgentRun{
+					RunId:   "run-1",
+					InputId: req.InputId,
+					Status:  agent.AgentRunStatus_AGENT_RUN_STATUS_IN_PROGRESS,
+				},
+			}, nil
+		},
+		subscribe: func(
+			_ context.Context, req *agent.SubscribeSessionRequest,
+		) (gw.Source, error) {
+			sentReady := false
+			sentComplete := false
+			return func(ctx context.Context) ([]byte, error) {
+				if !sentReady {
+					sentReady = true
+					return snapshotEvent(req.SessionId)
+				}
+				if sentComplete {
+					return nil, io.EOF
+				}
+				close(watching)
+				select {
+				case <-completeRun:
+					sentComplete = true
+					return completedEvent("run-1", first)
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}, nil
+		},
+	})
+
+	session, err := s.Create(ctx, "alice", creation)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	callerCtx, cancelCaller := context.WithCancel(ctx)
+	startErr := make(chan error, 1)
+	go func() {
+		_, err := s.Start(callerCtx, "alice", session.SessionId, first, "hello")
+		startErr <- err
+	}()
+
+	var ref []byte
+	select {
+	case ref = <-startReceived:
+	case <-ctx.Done():
+		t.Fatal("StartRun did not reach peer")
+	}
+
+	cancelCaller()
+	select {
+	case err := <-startErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("Start did not return after caller cancellation")
+	}
+
+	close(releaseStart)
+	select {
+	case <-watching:
+	case <-ctx.Done():
+		t.Fatal("background run observation did not start")
+	}
+
+	if err := openGenerate(ctx, peer, generateRoute, ref); err != nil {
+		t.Fatalf("grant revoked after caller cancellation: %v", err)
+	}
+
+	close(completeRun)
+	waitGrantRevoked(t, ctx, peer, generateRoute, ref)
+}
+
+func TestRunObservationResubscribesOnLag(t *testing.T) {
+	var mu sync.Mutex
+	subCalls := 0
+	var runRef []byte
+	triggerLag := make(chan struct{})
+	resubscribed := make(chan struct{})
+	completeRun := make(chan struct{})
+
+	s, peer, generateRoute, ctx := connectFakeAgent(t, fakeHandlers{
+		start: func(
+			_ context.Context, ref []byte, req *agent.StartRunRequest,
+		) (*agent.StartRunResponse, error) {
+			mu.Lock()
+			runRef = append([]byte(nil), ref...)
+			mu.Unlock()
+			return &agent.StartRunResponse{
+				Run: &agent.AgentRun{
+					RunId:   "run-1",
+					InputId: req.InputId,
+					Status:  agent.AgentRunStatus_AGENT_RUN_STATUS_IN_PROGRESS,
+				},
+			}, nil
+		},
+		subscribe: func(
+			_ context.Context, req *agent.SubscribeSessionRequest,
+		) (gw.Source, error) {
+			mu.Lock()
+			subCalls++
+			callNum := subCalls
+			mu.Unlock()
+
+			sentReady := false
+			sentComplete := false
+			return func(ctx context.Context) ([]byte, error) {
+				if !sentReady {
+					sentReady = true
+					if callNum == 1 {
+						return snapshotEvent(req.SessionId)
+					}
+					close(resubscribed)
+					return snapshotEvent(req.SessionId, &agent.AgentRun{
+						RunId:   "run-1",
+						InputId: first,
+						Status:  agent.AgentRunStatus_AGENT_RUN_STATUS_IN_PROGRESS,
+					})
+				}
+				if callNum == 1 {
+					select {
+					case <-triggerLag:
+						return nil, &gw.Error{
+							Code:    "RESOURCE_EXHAUSTED",
+							Message: "subscriber lagged",
+						}
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+				if sentComplete {
+					return nil, io.EOF
+				}
+				select {
+				case <-completeRun:
+					sentComplete = true
+					return completedEvent("run-1", first)
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}, nil
+		},
+	})
+
+	session, err := s.Create(ctx, "alice", creation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Start(ctx, "alice", session.SessionId, first, "hello"); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	ref := runRef
+	mu.Unlock()
+
+	if err := openGenerate(ctx, peer, generateRoute, ref); err != nil {
+		t.Fatalf("first generation failed: %v", err)
+	}
+
+	close(triggerLag)
+	select {
+	case <-resubscribed:
+	case <-ctx.Done():
+		t.Fatal("server did not resubscribe after stream lag")
+	}
+
+	if err := openGenerate(ctx, peer, generateRoute, ref); err != nil {
+		t.Fatalf("grant revoked after transient lag: %v", err)
+	}
+
+	close(completeRun)
+	waitGrantRevoked(t, ctx, peer, generateRoute, ref)
 }

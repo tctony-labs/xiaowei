@@ -271,4 +271,115 @@ mod tests {
         .await
         .unwrap();
     }
+
+    #[tokio::test]
+    async fn oversized_context_ref_returns_resource_exhausted() {
+        use crate::MethodKind;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        let unary = Route {
+            name: "testing.Fixture.Echo".into(),
+            input: "testing.Envelope".into(),
+            output: "testing.Envelope".into(),
+            kind: MethodKind::Unary,
+            control_version: 3,
+            contract_version: 1,
+        };
+        let watch = Route {
+            name: "testing.Fixture.Watch".into(),
+            input: "testing.Envelope".into(),
+            output: "testing.Changed".into(),
+            kind: MethodKind::ServerStreaming,
+            control_version: 3,
+            contract_version: 1,
+        };
+
+        // Inbound validation matches Go: opt-in is checked before size limit.
+        let peer_ctx = CallContext::trusted("fixture").accept_reference(&unary.name);
+        let max_ref = vec![0xAB; 64 << 10];
+        let oversized = vec![0xAB; (64 << 10) + 1];
+        assert_eq!(
+            peer_ctx
+                .inbound(&unary.name, max_ref.clone())
+                .unwrap()
+                .reference(),
+            max_ref.as_slice()
+        );
+        assert_eq!(
+            peer_ctx
+                .inbound(&unary.name, oversized.clone())
+                .unwrap_err()
+                .code,
+            ErrorCode::ResourceExhausted
+        );
+        assert_eq!(
+            peer_ctx
+                .inbound(&watch.name, oversized.clone())
+                .unwrap_err()
+                .code,
+            ErrorCode::Unauthorized
+        );
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let unary_calls = calls.clone();
+        let stream_calls = calls.clone();
+        let unary_handler = InvokeRegistration::unary(unary.clone(), move |_, client| {
+            let calls = unary_calls.clone();
+            async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(client.context().reference().to_vec())
+            }
+        });
+        let stream_handler = InvokeRegistration::streaming(watch.clone(), move |_, _| {
+            let calls = stream_calls.clone();
+            async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::pin(futures_util::stream::empty()) as crate::stream::ByteStream)
+            }
+        });
+
+        let (a, b) = UnixStream::pair().unwrap();
+        let server_services = Services {
+            handlers: vec![unary_handler, stream_handler],
+            required: vec![],
+            peer: CallContext::trusted("fixture")
+                .accept_reference(&unary.name)
+                .accept_reference(&watch.name),
+        };
+        let client_services = Services {
+            handlers: vec![],
+            required: vec![],
+            peer: CallContext::trusted("fixture"),
+        };
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let (_server, conn) = tokio::try_join!(
+                accept(a, server_services),
+                attach(b, client_services, false),
+            )
+            .unwrap();
+            let base = conn.client();
+            let registry = base.registry();
+
+            let bad_client =
+                registry.client(CallContext::trusted("caller").with_reference(oversized));
+            assert_eq!(
+                bad_client.invoke(&unary, vec![]).await.unwrap_err().code,
+                ErrorCode::ResourceExhausted
+            );
+            assert_eq!(
+                bad_client.stream(&watch, vec![]).await.err().unwrap().code,
+                ErrorCode::ResourceExhausted
+            );
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+            let ok_client =
+                registry.client(CallContext::trusted("caller").with_reference(max_ref.clone()));
+            assert_eq!(ok_client.invoke(&unary, vec![]).await.unwrap(), max_ref);
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+        })
+        .await
+        .unwrap();
+    }
 }

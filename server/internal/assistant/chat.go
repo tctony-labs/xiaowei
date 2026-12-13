@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	pb "github.com/tctony-labs/xiaowei/contracts/out/proto-gateway-go/gen/gateway"
 	agent "github.com/tctony-labs/xiaowei/contracts/out/proto-server-go/gen/xiaowei"
@@ -84,14 +85,22 @@ func (s *Server) Start(
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, context.Cause(ctx)
+	}
 
 	// Subscribe before submitting so even a very short run has a terminal event.
-	// Caller cancellation after acceptance must not revoke the run's model access.
+	// Caller cancellation after submission must not revoke an accepted run's model access.
 	life := context.Background()
 	events, err := c.observe(life, ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		events.Cancel()
+		return nil, context.Cause(ctx)
+	}
+
 	ref, revoke := c.models.Authorize(llm.Grant{
 		Account: account, SessionID: id, InputID: inputID, ModelRef: llm.ModelRef,
 	})
@@ -99,38 +108,142 @@ func (s *Server) Start(
 		SessionId: id, InputId: inputID,
 		Input: []*agent.AgentUserInput{{Content: &agent.AgentUserInput_Text{Text: text}}},
 	}
-	var response agent.StartRunResponse
-	err = c.invoke(ctx, c.start, ref, request, &response)
-	run := response.Run
-	if err == nil && (run.GetRunId() == "" || run.GetInputId() != inputID) {
-		err = &gw.Error{Code: "HANDLER_ERROR", Message: "invalid run acknowledgement"}
+
+	type startResult struct {
+		run *agent.AgentRun
+		err error
 	}
-	cleanup := func() {
-		revoke()
+	done := make(chan startResult, 1)
+
+	go func() {
+		var response agent.StartRunResponse
+		err := c.invoke(life, c.start, ref, request, &response)
+		run := response.Run
+		if err == nil && (run.GetRunId() == "" || run.GetInputId() != inputID) {
+			err = &gw.Error{Code: "HANDLER_ERROR", Message: "invalid run acknowledgement"}
+		}
+		if err != nil {
+			revoke()
+			events.Cancel()
+			done <- startResult{err: err}
+			return
+		}
+		if !events.newRun(run) {
+			revoke()
+			events.Cancel()
+			done <- startResult{run: run}
+			return
+		}
+		done <- startResult{run: run}
+		c.watchRun(life, events, id, run.RunId, revoke)
+	}()
+
+	select {
+	case res := <-done:
+		return res.run, res.err
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
+}
+
+func (c *connection) watchRun(
+	life context.Context, events *Events, sessionID, runID string, revoke func(),
+) {
+	defer revoke()
+	const maxEmptyFailures = 3
+	emptyFailures := 0
+
+	for {
+		finished, progressed, err := waitRunCompletion(life, events, runID)
 		events.Cancel()
-	}
-	if err != nil {
-		cleanup()
-		return nil, err
-	}
-	if events.newRun(run) {
-		go func(runID string) {
-			defer cleanup()
-			for {
-				event, err := events.Next(life)
-				if err != nil {
-					slog.Warn("Agent run observation ended before completion", "error", err)
+		if finished {
+			return
+		}
+		if c.closed() {
+			return
+		}
+		if progressed {
+			emptyFailures = 0
+		} else {
+			emptyFailures++
+			if emptyFailures >= maxEmptyFailures {
+				slog.Warn(
+					"Agent run observation failed repeatedly; revoking model access",
+					"session_id", sessionID,
+					"run_id", runID,
+					"error", err,
+				)
+				return
+			}
+			if emptyFailures > 1 {
+				timer := time.NewTimer(time.Duration(emptyFailures-1) * 100 * time.Millisecond)
+				select {
+				case <-c.peer.Done():
+					timer.Stop()
 					return
-				}
-				if event.GetRunCompleted().GetRun().GetRunId() == runID {
-					return
+				case <-timer.C:
 				}
 			}
-		}(run.RunId)
-	} else {
-		cleanup()
+		}
+
+		slog.Warn(
+			"Agent run observation ended before completion; resubscribing",
+			"session_id", sessionID,
+			"run_id", runID,
+			"error", err,
+		)
+		next, err := c.observe(life, life, sessionID)
+		if err != nil {
+			if c.closed() {
+				return
+			}
+			slog.Warn(
+				"Agent run resubscription failed; revoking model access",
+				"session_id", sessionID,
+				"run_id", runID,
+				"error", err,
+			)
+			return
+		}
+		if !runInProgress(next.Snapshot, runID) {
+			next.Cancel()
+			return
+		}
+		events = next
 	}
-	return run, nil
+}
+
+func (c *connection) closed() bool {
+	select {
+	case <-c.peer.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+func waitRunCompletion(
+	ctx context.Context, events *Events, runID string,
+) (finished, progressed bool, err error) {
+	for {
+		event, err := events.Next(ctx)
+		if err != nil {
+			return false, progressed, err
+		}
+		progressed = true
+		if event.GetRunCompleted().GetRun().GetRunId() == runID {
+			return true, progressed, nil
+		}
+	}
+}
+
+func runInProgress(session *agent.AgentSession, runID string) bool {
+	for _, run := range session.GetRuns() {
+		if run.GetRunId() == runID {
+			return run.GetStatus() == agent.AgentRunStatus_AGENT_RUN_STATUS_IN_PROGRESS
+		}
+	}
+	return false
 }
 
 // A retry gets a temporary reference. Only the original run needs to keep its grant.

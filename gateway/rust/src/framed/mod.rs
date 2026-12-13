@@ -357,6 +357,7 @@ impl Endpoint {
             .ok_or_else(|| GatewayError::new(ErrorCode::UnknownRoute, "route not registered"))?;
         entry.route.accepts(&route)?;
         check_size(&payload, service_options.as_deref())?;
+        CallContext::check_reference(context.reference())?;
         let id = self.next_id();
         let body = Body::Invoke(pb::Call {
             route: Some(wire::encode_route(route)),
