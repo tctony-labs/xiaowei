@@ -1,0 +1,26 @@
+[package]
+name = "xw-agent-tools-mcp"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+xw-agent-runtime = { path = "../xw-agent-runtime" }
+xw-agent-types = { path = "../xw-agent-types" }
+jsonschema = { version = "0.66", default-features = false }
+log = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rmcp = { version = "3.13", default-features = false, features = [
+    "client",
+    "transport-streamable-http-client-reqwest",
+] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+serde_json = "1"
+sha2 = "0.10"
+webpki-roots = "1"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+axum = "0.8"
+futures-util = "0.3"
+xw-agent = { path = "../xw-agent" }
+tokio = { version = "1", features = ["net"] }

@@ -63,7 +63,7 @@ cargo clippy --no-deps -p xw-agent --all-targets --locked -- -D warnings
 
 注册默认使用 `ToolExposure::Direct`。调用 `.deferred()` 的工具只进入搜索目录。有此类工具时，模型首先看到 `ToolSearch`。搜索按名称、来源 ID 和描述进行 BM25 排序，最多返回 5 项。当前批次的工具结果全部提交后，通过 `SystemContextUpdate` 添加命中的声明和规则。模型从下一次生成起直接调用具体工具。重复搜索不重复写入，已加载工具随会话上下文恢复和压缩，其他会话独立加载。
 
-宿主可通过 `set_session_tool_source` 将一个 `DeferredToolSource` 绑定到已加载的会话。来源同步返回内存快照，网络刷新在来源内部完成。每次准备新 Run 或结束一批工具调用时重新读取快照，已加载工具的变更与移除按名称同步。来源负责让失效的执行器立即拒绝调用。
+宿主可通过 `set_session_tool_source` 将一个 `DeferredToolSource` 绑定到已加载的会话。来源同步返回内存快照，网络刷新在来源内部完成。每次准备新 Run 或结束一批工具调用时重新读取快照，已加载工具的变更与移除按名称同步。来源负责让失效的执行器立即拒绝调用。当前共享实现见 [MCP 工具](../xw-agent-tools-mcp/README.md)。
 
 `CurrentTime` 是无参数的延迟加载工具。桌面返回用户本地时间、偏移和 UTC，服务端尚无用户时区，仅返回 UTC 并注明时区未知。时间提醒使用原始消息时间戳，追加到发给模型的用户消息副本，保持界面、原始记录和系统提示前缀不变。
 
