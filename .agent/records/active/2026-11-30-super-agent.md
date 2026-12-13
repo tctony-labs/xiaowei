@@ -6,7 +6,7 @@
 
 ## What
 
-iOS 界面已经确认，先把登录与对话交互接入[正式客户端](../../../mobile/README.md)。后台已确认由 Go Server 和 Rust Agent 分别发布镜像，用 Compose 一起运行。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接，两个进程已通过真实模型跑通无工具多轮对话，客户端对话 API 和分镜像部署待接入。
+iOS 界面已经确认，先把登录与对话交互接入[正式客户端](../../../mobile/README.md)。后台已确认由 Go Server 和 Rust Agent 分别发布镜像，用 Compose 一起运行。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接，两个进程已通过真实模型跑通无工具多轮对话，认证对话 API 已接入，iOS 联调和分镜像部署待完成。
 
 ## How
 
@@ -49,18 +49,21 @@ flowchart LR
 - [x] S2 完成 UDS 响应流、按需读取、远端取消和断线清理。
 - [x] S3 合并原服务端绑定和无工具对话两个切片。[Rust 入口](../../../server/agent/README.md)使用共享模型适配，Go 负责每轮授权，双进程联调通过。
 - [x] S4 接入[四种模型协议](../../../server/agent/README.md#模型配置)，Go 每次启动配置一个文本模型。
-- [ ] S5a 接入认证对话 API，可独立使用测试模型验收。
+- [x] S5a 接入认证对话 API，已通过真实登录和独立测试客户端验收。
+- [ ] S5a.1 完善本地开发入口，联动启动、独立重启和退出 Go Server 与 Rust Agent。
+- [ ] S5b 将 iOS 现有对话界面接到认证响应流。
 
 ### Server 实施切片
 
-首版只做登录后每个账号一条对话，支持多轮文本、流式显示和停止。保留六个里程碑，拆成八个可分别验收的切片。后续切片按依赖推进。
+首版只做登录后每个账号一条对话，支持多轮文本、流式显示和停止。保留六个里程碑，拆成九个可分别验收的切片。后续切片按依赖推进。
 
 ```mermaid
 flowchart LR
     A["S1a 通用协议"] --> B["S1b 双向调用"] --> C["S2 流和取消"]
     C --> E["S3 服务端绑定与无工具对话"]
     E --> F["S4 真实模型"]
-    E --> G["S5a 账号与对话 API"] --> H["S5b iOS 联调"]
+    E --> G["S5a 账号与对话 API"] --> J["S5a.1 本地开发入口"] --> H["S5b iOS 联调"]
+    F --> J
     F --> I["S6 独立更新验收"]
     H --> I
 ```
@@ -73,17 +76,22 @@ flowchart LR
 | S3 · 无工具对话 | [独立 Rust 入口和 Go 绑定](2026-11-30-super-agent/server-architecture.md#服务端-rust-入口与生成目标)开放六个方法。Rust 管理内存会话和执行，Go 提供测试模型并校验每轮归属 | 两端独立构建，通过真实 UDS 反查模型信息、传递上轮回答、去重和隔离并发账号。取消观察不误停，停止后可以继续发送 |
 | S4 · 真实模型 | Go 接一个文本模型，凭据和供应商配置留在 Go，复用 S3 的 AgentHost | 真实模型完成多轮追问。用可控上游验证停止、部分响应后失败、缺失终态和再次发送 |
 | S5a · 认证对话 API | 在同一变更对齐单会话业务契约、生成物、Go 账号归属和认证 WS 的发送、观察、停止。使用测试客户端验收 | 无需 iOS 或真实模型。首帧返回快照，随后收到增量。重订阅可恢复，其他账号不能观察或中断，原登录及 HTTP 一元调用通过回归 |
+| S5a.1 · 本地开发入口 | `just server` 确保共享 PostgreSQL 就绪并启动 Go Server 与 Rust Agent，使用本次启动专属 socket 和已有模型配置 | 两个进程能独立重启。Ctrl+C 或关闭启动终端后，本次启动的服务进程退出，HTTP 端口和 socket 释放，保留共享数据库 |
 | S5b · iOS 联调 | 从 xw-api 经 xiaowei-mobile、NSH 接入已认证的响应流和取消，复用登录连接与已有 UI | iOS 展示增量、停止并继续追问。切后台后已接纳的回答继续执行，回前台用快照替换旧视图，不丢失或重复拼接 |
 | S6 · 分镜像独立更新 | Compose 运行 Go 和 Rust 两个镜像，共享专用 socket 目录。Go 监听，Rust 主动连接和重连 | 回答中只替换 Agent，Go 和账号连接保持，未完成回答明确中断。新 Agent 可接收下一次输入，旧请求不自动重放 |
 
-**实施顺序**。S4 已完成，接下来是 S5a 和 S5b。最后用真实模型做 S6 验收。
+**实施顺序**。S5a 已完成，先完成 S5a.1 本地开发入口，再做 S5b。最后用真实模型做 S6 验收。
 
 **需要提前核对的边界**
 
-- S5a 的 [Go API 注册](../../../server/internal/httpapi/api.go)目前排除流式方法，底层 [WS runtime](../../../server/internal/httpapi/ws/runtime.go) 已支持服务端流。S5b 的 [WS 客户端](../../../crates/xw-api/src/websocket.rs)已有 stream，但 [方法解析](../../../crates/xw-api/src/contract.rs)和[移动端调用入口](../../../crates/xiaowei-mobile/src/lib.rs)仍需接通业务流。
+- S5b 的 [WS 客户端](../../../crates/xw-api/src/websocket.rs)已有 stream，但 [方法解析](../../../crates/xw-api/src/contract.rs)和[移动端调用入口](../../../crates/xiaowei-mobile/src/lib.rs)仍需接通业务流。
 - S6 暂按内存会话估算。独立更新不保证恢复历史，若首版要求 Agent 重启后继续原对话，另拆持久化与恢复。工具、任务调度和设备协作不在首版范围内。
 
 ## Outcome
+
+2026-12-13 S5a 已完成。[认证对话契约](../../../contracts/proto/xiaowei/server/assistant.proto)由 Go 按登录身份关联主会话。每个账号在当前 UDS 连接上使用稳定创建键，发送与停止校验会话归属。未配置 Agent socket 时保持原有接口集合。[容量与重启限制](../../../server/agent/README.md#登录后的对话)沿用内存会话策略。
+
+[集成测试](../../../server/cmd/server/assistant_integration_test.go)通过 PostgreSQL、真实登录、WebSocket、独立 Rust Agent 和本地流式模型验证快照、增量、断线恢复、跨账号拒绝、HTTP 重试去重、输入冲突、停止和继续发送。取消观察不会停止回答，迟到的停止请求不影响后一轮。并发首次观察和 Agent 离线有独立回归用例。
 
 2026-12-13 S4 已完成。Go 通过 `go-llm` 接入 Chat Completions、Responses 和 Anthropic Messages。该版本未提供原生 Gemini 适配，使用 Google Gen AI Go SDK 调用 `streamGenerateContent`。供应商调用共用文本与事件转换，沿用现有 Gateway、Llm 契约和 Rust AgentHost。
 
@@ -93,7 +101,7 @@ flowchart LR
 
 2026-12-13 S3 已完成。Go 命令目录改为 `cmd/server` 和 `cmd/healthcheck`，二进制名称不变。桌面端和 [server/agent](../../../server/agent/README.md) 共用 [xw-agent-llm](../../../crates/xw-agent-llm/README.md)。复用原 Agent、Llm 和 Gateway 协议，未新增 proto。Rust 服务端依赖不含桌面入口和 napi。
 
-`just test-server-agent` 用独立 Rust 进程和 Go 测试进程跑通六个方法。第二次仅发送「再短一点」，无记忆测试模型从上轮回答中取得「杭州」。[联调用例](../../../server/internal/assistant/chat_test.go)连续十轮通过竞态检测，覆盖重复和冲突输入、账号隔离、取消观察、指定轮次停止后继续发送，以及断线后不重放。当前会话仅在本条 UDS 连接内有效，重连后重新创建。
+当时的联调测试用独立 Rust 进程和 Go 测试进程跑通六个方法。第二次仅发送「再短一点」，无记忆测试模型从上轮回答中取得「杭州」。[联调用例](../../../server/internal/assistant/chat_test.go)连续十轮通过竞态检测，覆盖重复和冲突输入、账号隔离、取消观察、指定轮次停止后继续发送，以及断线后不重放。当前会话仅在本条 UDS 连接内有效，重连后重新创建。
 
 Go 在接受 Agent 连接时解析四条路由，未启用监听时无需初始化这些路由。改动前本机 QEMU 运行 AMD64 镜像时曾出现健康检查和登录故障，未确定底层原因。改动后同一 AMD64 镜像两次通过现有 Go 服务的隔离 Compose 验收。带独立 PostgreSQL 和 Rust 进程的 Go 全量竞态检查、Gateway 互操作、Rust Agent、桌面及 iOS 现有回归通过。
 

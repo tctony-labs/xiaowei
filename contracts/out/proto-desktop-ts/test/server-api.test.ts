@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { create, getOption, hasOption, setExtension } from "@bufbuild/protobuf";
 import { MethodOptionsSchema } from "@bufbuild/protobuf/wkt";
 import { ApiMethodOptionsSchema, api } from "../src/gen/xiaowei/server/common_pb.ts";
-import { Auth, Fixture, Health, serverApiMethod } from "../src/index.ts";
+import { Assistant, Auth, Fixture, Health, serverApiMethod } from "../src/index.ts";
 
 test("server addressing and transport policy come only from method descriptors", () => {
   for (const method of [...Auth.methods, ...Health.methods]) {
@@ -41,4 +41,18 @@ test("default requires login; only no_login=true allows unauthenticated HTTP", (
   const descriptor = { ...method, proto: { ...method.proto, options: withApi(true) } };
   assert.equal(serverApiMethod(descriptor).requiresLogin, false);
   assert.equal(serverApiMethod(descriptor).websocket, false);
+});
+
+test("an authenticated server stream has no HTTP endpoint", () => {
+  const route = serverApiMethod(Assistant.method.observe);
+  assert.equal(route.id, "Assistant/Observe");
+  assert.equal(route.path, undefined);
+  assert.ok(route.requiresLogin && route.websocket);
+  assert.equal(serverApiMethod(Assistant.method.send).path, "/api/Assistant/Send");
+  assert.equal(serverApiMethod(Assistant.method.stop).path, "/api/Assistant/Stop");
+
+  const stream = Assistant.method.observe;
+  const options = Auth.method.login.proto.options;
+  const publicStream = { ...stream, proto: { ...stream.proto, options } };
+  assert.throws(() => serverApiMethod(publicStream), /authentication/);
 });

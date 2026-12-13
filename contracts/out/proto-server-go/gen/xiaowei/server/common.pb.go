@@ -99,8 +99,9 @@ func (ErrorCode) EnumDescriptor() ([]byte, []int) {
 
 type ApiMethodOptions struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// False or omitted requires an access session: authenticated HTTP and WebSocket.
-	// True allows calls without a session, over HTTP only. Credentials may still be required.
+	// False or omitted requires an access session. Unary methods use HTTP or WebSocket.
+	// Server streams require authenticated WebSocket and cannot set no_login.
+	// True allows unary calls without a session, over HTTP only. Credentials may still be required.
 	NoLogin       bool `protobuf:"varint,1,opt,name=no_login,json=noLogin,proto3" json:"no_login,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

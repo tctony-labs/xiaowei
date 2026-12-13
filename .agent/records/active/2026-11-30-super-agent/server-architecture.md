@@ -2,7 +2,7 @@
 
 [主记录](../2026-11-30-super-agent.md) · [Personal Agent 总体方向](../../proposed/2026-11-02-personal-agent.md)
 
-**Go 监听，Rust Agent 主动连接。双方共用一条全双工 Unix socket 连接。** Go 管理会话归属和模型调用，Rust 执行无工具的多轮文本对话。两端已通过[模型服务](../../../../server/agent/README.md#模型配置)验证真实文本生成，对外对话服务和分镜像部署留待后续切片。
+**Go 监听，Rust Agent 主动连接。双方共用一条全双工 Unix socket 连接。** Go 管理会话归属和模型调用，Rust 执行无工具的多轮文本对话。两端已通过[模型服务](../../../../server/agent/README.md#模型配置)验证真实文本生成，Go 已接入[认证对话服务](../../../../server/agent/README.md#登录后的对话)，分镜像部署留待 S6。
 
 遵循 [Gateway 的依赖方向](../../../../gateway/README.md#依赖方向)，Go Server 和 Rust Agent 各自装配 Gateway 的 UDS 适配器，无需引入小微桌面端组件。复用现有业务 PB、方法路由、流和取消语义。
 
@@ -102,7 +102,7 @@ sequenceDiagram
 
 Go 在创建与发送时提供已验证的调用来源。Rust 使用远端来源，禁止复用[桌面注册逻辑](../../../../crates/xiaowei-agent/src/gateway.rs)中的桌面身份和权限。Go 在 `StartRun` 的 `Call.context_ref` 中传入不透明的执行上下文引用，Rust 在本轮 `Generate` 的 `Call.context_ref` 中回传该引用，由 Go 关联会话和授权。该引用随已接纳的执行保留至终态，不随 `StartRun` 返回而失效。创建阶段的 `GetModelInfo` 只返回向 Agent 开放的模型元数据。禁止传递登录凭据、模型密钥或客户端自报的信任标志。供应商的 `options.session_id` 不参与授权。
 
-[Go 发送入口](../../../../server/internal/assistant/chat.go)先建立独立订阅，再为本次提交生成 32 字节随机引用。引用仅在当前连接有效，绑定账号、会话、输入 ID 和模型。[Rust Host](../../../../server/agent/src/host.rs) 用单独的生成客户端携带引用。重复提交或冲突不会替换在途执行的 Host。Go 在拒绝提交、收到终态或失去订阅时撤销对应授权。用户侧订阅可独立取消。
+[Go 发送入口](../../../../server/internal/assistant/chat.go)先建立独立订阅，再为本次提交生成 32 字节随机引用。引用仅在当前连接有效，绑定账号、会话、输入 ID 和模型。[Rust Host](../../../../server/agent/src/host.rs) 用单独的生成客户端携带引用。重复提交或冲突不会替换在途执行的 Host。Go 在拒绝提交、收到终态或断线时撤销对应授权。内部观察流落后时重新订阅，连续三次没有进展才撤销授权，建立订阅或读取快照失败也计入上限。用户侧订阅可独立取消。
 
 公共 Llm 调用和消息转换已从桌面入口提取到 [xw-agent-llm](../../../../crates/xw-agent-llm/README.md)，服务端不直接依赖 `xiaowei-agent`。早期 HTTP over UDS 试验和 Rust 直连模型的实现已移除。
 

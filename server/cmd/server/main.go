@@ -103,6 +103,7 @@ func serve(ctx context.Context, configPath string) error {
 	}
 	cfg.BootstrapAdmin = config.BootstrapAdmin{}
 
+	api := httpapi.NewAPI(store.Ping, authService, cfg.Auth.RateLimit)
 	if cfg.Server.AgentSocket != "" {
 		model, err := llm.NewModel(ctx, cfg.LLM)
 		if err != nil {
@@ -113,13 +114,13 @@ func serve(ctx context.Context, configPath string) error {
 			return fmt.Errorf("listen for Agent: %w", err)
 		}
 		defer agent.Close()
+		api.RegisterAssistant(agent)
 	}
 
 	listener, err := net.Listen("tcp", cfg.Server.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen HTTP: %w", err)
 	}
-	api := httpapi.NewAPI(store.Ping, authService, cfg.Auth.RateLimit)
 	connections := httpapi.NewConnectionHub(api)
 	defer connections.Close()
 	handler := httpapi.NewHandler(api, cfg.Server.RateLimit, connections)

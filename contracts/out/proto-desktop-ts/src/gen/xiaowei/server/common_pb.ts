@@ -19,8 +19,9 @@ export const file_xiaowei_server_common: GenFile = /*@__PURE__*/
  */
 export type ApiMethodOptions = Message<"xiaowei.server.ApiMethodOptions"> & {
   /**
-   * False or omitted requires an access session: authenticated HTTP and WebSocket.
-   * True allows calls without a session, over HTTP only. Credentials may still be required.
+   * False or omitted requires an access session. Unary methods use HTTP or WebSocket.
+   * Server streams require authenticated WebSocket and cannot set no_login.
+   * True allows unary calls without a session, over HTTP only. Credentials may still be required.
    *
    * @generated from field: bool no_login = 1;
    */

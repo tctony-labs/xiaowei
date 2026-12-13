@@ -56,7 +56,9 @@ func wsRead(t *testing.T, socket *websocket.Conn) (map[string]json.RawMessage, [
 	return header, body[4+size:]
 }
 
-func wsLogin(t *testing.T, fixture authFixture, token string) (*websocket.Conn, string) {
+func wsConnect(
+	t *testing.T, fixture authFixture, token string,
+) (*websocket.Conn, map[string]json.RawMessage) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -68,6 +70,12 @@ func wsLogin(t *testing.T, fixture authFixture, token string) (*websocket.Conn, 
 	wsWrite(t, socket, map[string]any{"v": 1, "generation": "", "op": "authenticate", "token": token,
 		"manifest": ws.Manifest{Routes: []ws.Route{}, Events: []ws.Event{}}, "optionsBytes": 0}, nil)
 	header, _ := wsRead(t, socket)
+	return socket, header
+}
+
+func wsLogin(t *testing.T, fixture authFixture, token string) (*websocket.Conn, string) {
+	t.Helper()
+	socket, header := wsConnect(t, fixture, token)
 	if len(header["manifest"]) > 0 {
 		var manifest ws.Manifest
 		if json.Unmarshal(header["manifest"], &manifest) != nil || len(manifest.Routes) != 2 {

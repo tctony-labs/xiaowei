@@ -13,6 +13,7 @@ export * from "./gen/xiaowei/desktop/storage/kv_pb.ts";
 export * from "./gen/xiaowei/desktop/storage/usage_pb.ts";
 export * from "./gen/xiaowei/llm/llm_pb.ts";
 export * from "./gen/xiaowei/llm/model-settings_pb.ts";
+export * from "./gen/xiaowei/server/assistant_pb.ts";
 export * from "./gen/xiaowei/server/auth_pb.ts";
 export * from "./gen/xiaowei/server/common_pb.ts";
 export * from "./server-api.ts";

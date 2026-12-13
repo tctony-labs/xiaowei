@@ -1,6 +1,6 @@
 # Go 服务端
 
-独立 Go HTTP 服务，使用 PostgreSQL 持久化。目前提供运行配置、启动迁移、用户存储、邮箱密码登录、首次管理员初始化、设备会话、健康检查和认证 WebSocket；邮箱注册与找回密码尚未实现。Go 版本见 [go.mod](go.mod)，当前实现见下列模块文档，未完成范围由 [server-development](../.agent/records/active/2026-10-11-server-development.md) 跟进；历史取舍与验收见 [用户与登录归档](../.agent/records/archived/2026-09-25-user-authentication.md)。
+独立 Go HTTP 服务，使用 PostgreSQL 持久化。目前提供运行配置、启动迁移、用户存储、邮箱密码登录、首次管理员初始化、设备会话、健康检查、认证 WebSocket 和可选的[单会话对话服务](agent/README.md)；邮箱注册与找回密码尚未实现。Go 版本见 [go.mod](go.mod)，当前实现见下列模块文档，未完成范围由 [server-development](../.agent/records/active/2026-10-11-server-development.md) 跟进；历史取舍与验收见 [用户与登录归档](../.agent/records/archived/2026-09-25-user-authentication.md)。
 
 ## 模块索引
 

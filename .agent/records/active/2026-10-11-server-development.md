@@ -183,6 +183,8 @@ HTTP／WebSocket 接入层负责协议适配，账号规则在 `server/internal/
 
 ## Outcome
 
+2026-12-13 [Super Agent S5a](2026-11-30-super-agent.md#outcome) 复用既有账号、认证连接和 WS 响应流。共享 API 注册新增仅限认证 WS 的服务端流类型，一元方法维持原 HTTP／WS 规则。未启用 Agent 时登录、健康检查和网络导出保持原样。真实 PostgreSQL 下的认证、HTTP 与 WebSocket 回归通过。
+
 2026-10-25 服务端边界清理完成。用户确认 xwapi 仅是客户端访问层，服务端只实现对应接口及 HTTP／WebSocket 规范。Go 协议实现移入 `server/internal/httpapi/ws/`，删除独立的 `internal/xwapi/` 包、允许客户端导出的开关、客户端接口表、反向 Invoke／Stream／Subscribe 及专用流消费和测试分支。通知只向当前认证连接交付并等待确认；服务端接口、响应流、订阅、取消、并发与退出清理保留。旧帧版本 1、控制／契约版本 3／1、短接口地址和服务端 manifest 保持兼容；新增实际握手测试确认客户端声明方法或事件都会被拒绝。
 
 已通过真实 PostgreSQL 的完整 `go test -race ./...`、WS 协议 race 测试、18 项 Rust 共享核心测试、完整 desktop 回归和最终 `just check`。Go 认证集成覆盖连接身份及会话隔离、凭据过期、数据库故障拒绝调用、Logout 响应先写出再关闭对应连接；Rust／Go 回归覆盖调用、服务端通知及响应流、取消和资源限制。桌面为 93 项 main、147 项 renderer 及其他原生／worker 链路，既有外部 live provider 测试按设计跳过。相关源码、fixture 构建路径及当前职责说明已同步，Go 源码无旧 xwapi 包或反向调用引用。未启动或重启其他工作区服务，未部署线上；代码未提交。

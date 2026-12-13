@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	pb "github.com/tctony-labs/xiaowei/contracts/out/proto-gateway-go/gen/gateway"
 	agent "github.com/tctony-labs/xiaowei/contracts/out/proto-server-go/gen/xiaowei"
 	gw "github.com/tctony-labs/xiaowei/gateway/go"
@@ -30,10 +31,11 @@ type connection struct {
 	interrupt *pb.Route
 	subscribe *pb.Route
 
-	peer   *gw.Peer
-	models *llm.Service
-	mu     sync.Mutex
-	owners map[string]string
+	peer    *gw.Peer
+	models  *llm.Service
+	mu      sync.Mutex
+	owners  map[string]string
+	primary map[string]primarySession
 }
 
 func Listen(path string, model llm.Model) (*Server, error) {
@@ -82,6 +84,7 @@ func (s *Server) accept(ctx context.Context) {
 			subscribe: gw.RouteFor(methods.ByName("SubscribeSession")),
 			models:    llm.New(s.model),
 			owners:    make(map[string]string),
+			primary:   make(map[string]primarySession),
 		}
 		handshake, cancel := context.WithTimeout(ctx, 5*time.Second)
 		peer, err := gw.Accept(handshake, socket, gw.Services{
@@ -154,6 +157,12 @@ func (s *Server) Create(
 	if c == nil {
 		return nil, unavailable()
 	}
+	return s.createSession(ctx, c, account, requestID)
+}
+
+func (s *Server) createSession(
+	ctx context.Context, c *connection, account, requestID string,
+) (*agent.AgentSession, error) {
 	if account == "" {
 		return nil, &gw.Error{Code: "UNAUTHORIZED", Message: "account required"}
 	}
@@ -177,4 +186,45 @@ func (s *Server) Create(
 	}
 	c.owners[session.SessionId] = account
 	return session, nil
+}
+
+// The creation key survives concurrent opens and lost acknowledgements on this connection.
+type primarySession struct {
+	requestID string
+	sessionID string
+}
+
+// Observe opens the authenticated account's single conversation. Callers cannot select a session.
+func (s *Server) Observe(ctx context.Context, account string) (*Events, error) {
+	if account == "" {
+		return nil, &gw.Error{Code: "UNAUTHORIZED", Message: "account required"}
+	}
+	c := s.current()
+	if c == nil {
+		return nil, unavailable()
+	}
+	c.mu.Lock()
+	main, ok := c.primary[account]
+	if !ok {
+		id, err := uuid.NewV7()
+		if err != nil {
+			c.mu.Unlock()
+			return nil, err
+		}
+		main.requestID = id.String()
+		c.primary[account] = main
+	}
+	c.mu.Unlock()
+
+	if main.sessionID == "" {
+		session, err := s.createSession(ctx, c, account, main.requestID)
+		if err != nil {
+			return nil, err
+		}
+		main.sessionID = session.SessionId
+		c.mu.Lock()
+		c.primary[account] = main
+		c.mu.Unlock()
+	}
+	return c.observe(ctx, ctx, main.sessionID)
 }

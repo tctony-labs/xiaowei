@@ -6,7 +6,13 @@ Go 只有在配置 `server.agent_socket` 或 `XIAOWEI_AGENT_SOCKET` 时才监听
 
 Go 的 [assistant](../internal/assistant/chat.go) 提供创建、观察、发送、停止四个内部操作。调用方传入可信账号 ID，Go 检查会话归属。Rust 只接收文本，不注册工具。会话订阅先给出快照，随后推送增量和终态。取消订阅不会停止生成，显式停止指定会话和轮次，结果以 `RunCompleted` 为准。
 
-[模型服务](../internal/llm/gateway.go) 提供 `GetModelInfo` 和 `Generate`。客户端对话 API 尚未接入。Go 为每次发送生成随机引用，通过 `StartRun` 交给 Rust。Rust 只在本轮 `Generate` 时回传引用。Go 独立观察本轮执行，终态或断线时释放授权。
+[模型服务](../internal/llm/gateway.go) 提供 `GetModelInfo` 和 `Generate`。Go 为每次发送生成随机引用，通过 `StartRun` 交给 Rust。Rust 只在本轮 `Generate` 时回传引用。Go 独立观察本轮执行，终态或断线时释放授权。
+
+## 登录后的对话
+
+启用 Agent socket 后，Go 注册[对话契约](../../contracts/proto/xiaowei/server/assistant.proto)。每个账号在当前 Agent 连接上共享一条主会话。先通过认证 WebSocket 观察对话，用首帧快照替换当前视图，再按轮次和消息 ID 更新内容。发送和停止也支持认证 HTTP。发送回执丢失时先重新观察，避免自动重发。
+
+手机断线或取消观察时，已接纳的回答继续生成。重新连接后能恢复最近的对话和进行中的回答。历史保存在内存中，Go 与 Agent 的 UDS 连接中断后会失去上下文。当前每个 Agent 实例沿用 [16 条会话上限](../../crates/xw-agent/src/session.rs)，退出账号不释放已有对话。
 
 ## 模型配置
 

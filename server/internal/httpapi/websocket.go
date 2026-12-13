@@ -35,18 +35,23 @@ func NewConnectionHub(api *API) *ConnectionHub {
 		if !method.requiresSession {
 			continue
 		}
-		registrations = append(registrations, ws.Registration{
-			Method: method.method, Name: method.id,
-			Handler: func(
+		reg := ws.Registration{Method: method.method, Name: method.id}
+		if method.stream != nil {
+			reg.Policy = method.policy
+			reg.StreamHandler = func(
+				ctx context.Context, input proto.Message, peer *ws.Peer,
+			) (ws.Source, error) {
+				return method.stream(ctx, input, wsCall(ctx, peer))
+			}
+		} else {
+			reg.Handler = func(
 				ctx context.Context, input proto.Message, peer *ws.Peer,
 			) (proto.Message, error) {
-				call := apiCall{identity: ctx.Value(connectionIdentity{}).(db.SessionUser),
-					ip:   ctx.Value(sourceIPKey{}).(string),
-					peer: peer}
-				response, _ := method.invoke(ctx, input, call)
+				response, _ := method.invoke(ctx, input, wsCall(ctx, peer))
 				return response, nil
-			},
-		})
+			}
+		}
+		registrations = append(registrations, reg)
 	}
 	runtime, err := ws.New(registrations, nil)
 	if err != nil {
@@ -176,5 +181,13 @@ func (h *ConnectionHub) Close() {
 	}
 	for _, cancel := range pending {
 		cancel()
+	}
+}
+
+func wsCall(ctx context.Context, peer *ws.Peer) apiCall {
+	return apiCall{
+		identity: ctx.Value(connectionIdentity{}).(db.SessionUser),
+		ip:       ctx.Value(sourceIPKey{}).(string),
+		peer:     peer,
 	}
 }

@@ -14,7 +14,7 @@ func NewHandler(api *API, serverLimits config.ServerRateLimit,
 ) http.Handler {
 	globalLimiter := newLimiter()
 	return withRequestLogging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		entry := api.methods[r.URL.Path]
+		entry := api.httpMethod(r.URL.Path)
 		if entry != nil {
 			if tracked, ok := w.(*responseWriter); ok {
 				tracked.apiMethod = string(entry.method.FullName())
@@ -70,9 +70,17 @@ func NewHandler(api *API, serverLimits config.ServerRateLimit,
 		}
 		writeAPIJSON(w, response)
 	}), func(r *http.Request) string {
-		if api.methods[r.URL.Path] != nil || (r.URL.Path == "/api/ws" && len(connections) > 0) {
+		if api.httpMethod(r.URL.Path) != nil || (r.URL.Path == "/api/ws" && len(connections) > 0) {
 			return r.URL.Path
 		}
 		return "[unmatched]"
 	})
+}
+
+func (api *API) httpMethod(path string) *apiMethod {
+	entry := api.methods[path]
+	if entry != nil && entry.stream != nil {
+		return nil
+	}
+	return entry
 }

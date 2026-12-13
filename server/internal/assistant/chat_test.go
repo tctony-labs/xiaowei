@@ -712,3 +712,35 @@ func testRunObservationLag(t *testing.T, failedResubscriptions int) {
 	close(completeRun)
 	waitGrantRevoked(t, ctx, peer, generateRoute, ref)
 }
+
+func TestConcurrentPrimaryConversation(t *testing.T) {
+	s, ctx := chat(t)
+	type result struct {
+		stream *Events
+		err    error
+	}
+	const clients = 6
+	results := make(chan result, clients)
+	for range clients {
+		go func() {
+			stream, err := s.Observe(ctx, "alice")
+			results <- result{stream, err}
+		}()
+	}
+
+	var id string
+	for range clients {
+		r := <-results
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		r.stream.Cancel()
+		if id != "" && r.stream.Snapshot.SessionId != id {
+			t.Fatal("simultaneous opens created different conversations")
+		}
+		id = r.stream.Snapshot.SessionId
+	}
+	if _, err := s.Subscribe(ctx, "bob", id); err == nil {
+		t.Fatal("another account observed the conversation")
+	}
+}
