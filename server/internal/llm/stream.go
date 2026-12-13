@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	sdk "github.com/pkieltyka/go-llm"
+	"github.com/sky-valley/pi/ai"
 	pb "github.com/tctony-labs/xiaowei/contracts/out/proto-server-go/gen/xiaowei/llm"
 	gw "github.com/tctony-labs/xiaowei/gateway/go"
 	"google.golang.org/protobuf/proto"
@@ -22,7 +22,7 @@ func textBlock(text string) *pb.ContentBlock {
 // Keep the iterator in one goroutine. A dropped Gateway stream cancels both the
 // provider's HTTP request and any pending send, even between two pulls.
 func source(ctx context.Context, api string, info *pb.ModelInfo,
-	stream chatStream, request *sdk.Request) gw.Source {
+	stream chatStream, request *ai.Context, opts *ai.SimpleStreamOptions) gw.Source {
 	events := make(chan *pb.GenerateEvent)
 	emit := func(e *pb.GenerateEvent) bool {
 		select {
@@ -35,7 +35,12 @@ func source(ctx context.Context, api string, info *pb.ModelInfo,
 	go func() {
 		defer close(events)
 		start := time.Now()
-		err := generate(ctx, api, info, stream, request, emit)
+		status := 0
+		opts.OnResponse = func(response ai.ProviderResponse, _ *ai.Model) error {
+			status = response.Status
+			return nil
+		}
+		err := generate(ctx, api, info, stream, request, opts, emit)
 		if err == nil {
 			slog.Info("Model generation completed", "api", api, "model_ref", info.ModelRef,
 				"duration", time.Since(start))
@@ -45,11 +50,6 @@ func source(ctx context.Context, api string, info *pb.ModelInfo,
 			slog.Info("Model generation cancelled", "api", api, "model_ref", info.ModelRef,
 				"duration", time.Since(start))
 			return
-		}
-		var provider *sdk.ProviderError
-		status := 0
-		if errors.As(err, &provider) {
-			status = provider.HTTPStatus
 		}
 		slog.Warn("Model generation failed", "api", api, "model_ref", info.ModelRef,
 			"status", status, "duration", time.Since(start))
@@ -71,22 +71,24 @@ func source(ctx context.Context, api string, info *pb.ModelInfo,
 }
 
 func generate(ctx context.Context, api string, info *pb.ModelInfo, stream chatStream,
-	request *sdk.Request, emit func(*pb.GenerateEvent) bool) error {
+	request *ai.Context, opts *ai.SimpleStreamOptions, emit func(*pb.GenerateEvent) bool) error {
 	if !emit(&pb.GenerateEvent{Event: &pb.GenerateEvent_Started{Started: &emptypb.Empty{}}}) {
 		return ctx.Err()
 	}
 	var text strings.Builder
-	var tools sdk.Collector
-	var started, ended, argumentBytes int
-	for event, err := range stream(ctx, request) {
-		if err != nil {
-			return err
-		}
-		switch e := event.(type) {
-		case sdk.MessageStart, sdk.ReasoningDelta:
-			// Only user-visible text is part of the server conversation.
-		case sdk.TextDelta:
-			if e.Text == "" {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	active := make(map[string]bool)
+	for _, tool := range ai.GetCurrentTools(request.Messages) {
+		active[tool.Name] = true
+	}
+	var argumentBytes int
+	for e := range stream(ctx, request, opts).Events() {
+		switch e.Type {
+		case ai.EventError:
+			return errors.New("provider error")
+		case ai.EventTextDelta:
+			if e.Delta == "" {
 				continue
 			}
 			if text.Len() == 0 && !emit(&pb.GenerateEvent{Event: &pb.GenerateEvent_BlockStarted{
@@ -94,57 +96,50 @@ func generate(ctx context.Context, api string, info *pb.ModelInfo, stream chatSt
 			}}) {
 				return ctx.Err()
 			}
-			if text.Len()+argumentBytes+len(e.Text) > 1<<20 {
+			if text.Len()+argumentBytes+len(e.Delta) > 1<<20 {
 				return errors.New("assistant message exceeds limit")
 			}
-			text.WriteString(e.Text)
+			text.WriteString(e.Delta)
 			if !emit(&pb.GenerateEvent{Event: &pb.GenerateEvent_TextDelta{
-				TextDelta: &pb.TextDelta{Text: e.Text},
+				TextDelta: &pb.TextDelta{Text: e.Delta},
 			}}) {
 				return ctx.Err()
 			}
-		case sdk.ToolCallStart, sdk.ToolCallDelta, sdk.ToolCallEnd, sdk.ToolCallIDChanged:
-			if len(request.Tools) == 0 {
-				return errors.New("unsolicited tool call")
+		case ai.EventToolCallDelta:
+			argumentBytes += len(e.Delta)
+			if argumentBytes+text.Len() > 1<<20 {
+				return errors.New("assistant message exceeds limit")
 			}
-			switch part := event.(type) {
-			case sdk.ToolCallStart:
-				started++
-			case sdk.ToolCallEnd:
-				ended++
-			case sdk.ToolCallDelta:
-				argumentBytes += len(part.ArgsFragment)
-				if argumentBytes+text.Len() > 1<<20 {
-					return errors.New("assistant message exceeds limit")
+		case ai.EventDone:
+			if e.Message == nil {
+				return errors.New("missing assistant message")
+			}
+			var calls []ai.ToolCall
+			for _, part := range e.Message.Content {
+				if call, ok := part.(ai.ToolCall); ok {
+					if !active[call.Name] || call.ArgumentsError != "" {
+						return errors.New("invalid or unavailable tool call")
+					}
+					calls = append(calls, call)
 				}
 			}
-			if err := tools.Add(event); err != nil {
-				return err
-			}
-		case sdk.MessageEnd:
-			response, err := tools.Finish(nil)
-			if err != nil || started != ended {
-				return errors.New("incomplete tool calls")
-			}
-			calls := response.ToolCalls()
-			toolUse := e.StopReason == sdk.StopReasonToolUse
-			if len(calls) != started || (len(calls) > 0) != toolUse {
+			if (len(calls) > 0) != (e.Message.StopReason == ai.StopToolUse) {
 				return errors.New("inconsistent tool completion")
 			}
 			if text.Len() == 0 && len(calls) == 0 {
 				return errors.New("empty reply")
 			}
 			reason := pb.FinishReason_FINISH_REASON_STOP
-			switch e.StopReason {
-			case sdk.StopReasonEndTurn, sdk.StopReasonStopSequence:
-			case sdk.StopReasonMaxTokens:
+			switch e.Message.StopReason {
+			case ai.StopStop:
+			case ai.StopLength:
 				reason = pb.FinishReason_FINISH_REASON_LENGTH
-			case sdk.StopReasonToolUse:
+			case ai.StopToolUse:
 				reason = pb.FinishReason_FINISH_REASON_TOOL_USE
 			default:
 				return errors.New("unexpected stop reason")
 			}
-			usage := tokenUsage(e.Usage)
+			usage := tokenUsage(e.Message.Usage)
 			var blocks []*pb.ContentBlock
 			if text.Len() > 0 {
 				block := textBlock(text.String())
@@ -155,14 +150,14 @@ func generate(ctx context.Context, api string, info *pb.ModelInfo, stream chatSt
 				}
 				blocks = append(blocks, block)
 			}
-			signatures, _ := e.Raw.(geminiSignatures)
-			blocks, err = emitToolCalls(calls, signatures, blocks, emit)
+			var err error
+			blocks, err = emitToolCalls(calls, blocks, emit)
 			if err != nil {
 				return err
 			}
 			message := &pb.AssistantMessage{
 				Content: blocks, Api: api, Provider: info.ProviderName,
-				ModelId: request.Model, TimestampMs: time.Now().UnixMilli(),
+				ModelId: info.Name, TimestampMs: time.Now().UnixMilli(),
 				Usage: usage, StopReason: reason,
 			}
 			if !emit(&pb.GenerateEvent{Event: &pb.GenerateEvent_Usage{Usage: usage}}) {
@@ -174,26 +169,24 @@ func generate(ctx context.Context, api string, info *pb.ModelInfo, stream chatSt
 				return ctx.Err()
 			}
 			return nil
-		default:
-			return errors.New("unexpected tool event")
 		}
 	}
 	return errors.New("provider stream ended without completion")
 }
 
-func tokenUsage(u sdk.Usage) *pb.TokenUsage {
+func tokenUsage(u ai.Usage) *pb.TokenUsage {
 	usage := &pb.TokenUsage{
-		Input:      uint64(max(0, u.InputTokens)),
-		Output:     uint64(max(0, u.OutputTokens)),
-		CacheRead:  uint64(max(0, u.CacheReadTokens)),
-		CacheWrite: uint64(max(0, u.CacheWriteTokens)),
+		Input:      uint64(max(0, u.Input)),
+		Output:     uint64(max(0, u.Output)),
+		CacheRead:  uint64(max(0, u.CacheRead)),
+		CacheWrite: uint64(max(0, u.CacheWrite)),
 		Total:      uint64(max(0, u.TotalTokens)),
 	}
-	if u.ReasoningTokens > 0 {
-		usage.Reasoning = proto.Uint64(uint64(u.ReasoningTokens))
+	if u.Reasoning > 0 {
+		usage.Reasoning = proto.Uint64(uint64(u.Reasoning))
 	}
-	if u.CacheWrite1hTokens > 0 {
-		usage.CacheWrite_1H = proto.Uint64(uint64(u.CacheWrite1hTokens))
+	if u.CacheWrite1h > 0 {
+		usage.CacheWrite_1H = proto.Uint64(uint64(u.CacheWrite1h))
 	}
 	return usage
 }

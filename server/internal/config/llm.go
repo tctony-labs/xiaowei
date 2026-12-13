@@ -13,15 +13,21 @@ const (
 	Gemini          = "google-generative-ai"
 )
 
+type ModelCompat struct {
+	IncrementalTools *bool `yaml:"incremental_tools"`
+	AllowedTools     *bool `yaml:"allowed_tools"`
+}
+
 type LLM struct {
-	API              string `yaml:"api"`
-	BaseURL          string `yaml:"base_url"`
-	EnvKey           string `yaml:"env_key"`
-	APIKey           string `yaml:"api_key"`
-	ModelID          string `yaml:"model_id"`
-	AuxiliaryModelID string `yaml:"auxiliary_model_id"`
-	ContextWindow    int32  `yaml:"context_window"`
-	MaxTokens        int32  `yaml:"max_tokens"`
+	Compat           ModelCompat `yaml:"compat"`
+	API              string      `yaml:"api"`
+	BaseURL          string      `yaml:"base_url"`
+	EnvKey           string      `yaml:"env_key"`
+	APIKey           string      `yaml:"api_key"`
+	ModelID          string      `yaml:"model_id"`
+	AuxiliaryModelID string      `yaml:"auxiliary_model_id"`
+	ContextWindow    int32       `yaml:"context_window"`
+	MaxTokens        int32       `yaml:"max_tokens"`
 }
 
 func (m *LLM) validate() error {

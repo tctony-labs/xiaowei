@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sky-valley/pi/ai"
 	pb "github.com/tctony-labs/xiaowei/contracts/out/proto-server-go/gen/xiaowei/llm"
 	"github.com/tctony-labs/xiaowei/server/internal/config"
 	"google.golang.org/protobuf/proto"
@@ -52,6 +53,8 @@ var protocols = []protocol{
 	{
 		config.Responses, "/v1/responses", "Authorization", "Bearer fixture-key",
 		[]string{
+			`{"type":"response.output_item.added","output_index":0,` +
+				`"item":{"id":"msg","type":"message","role":"assistant","content":[]}}`,
 			`{"type":"response.output_text.delta","output_index":0,"delta":"ok"}`,
 			`{"type":"response.completed","response":{"status":"completed",` +
 				`"usage":{"input_tokens":3,"output_tokens":1,"total_tokens":4}}}`,
@@ -184,7 +187,8 @@ func TestTextRequest(t *testing.T) {
 	request, err := textRequest(info, &pb.GenerateRequest{Messages: []*pb.ChatMessage{
 		instructions(true, "first"), instructions(false, "second"), user,
 	}})
-	if err != nil || request.System != "second" || len(request.Messages) != 1 {
+	if err != nil || ai.GetCurrentSystemPrompt(request.Messages) != "second" ||
+		len(request.Messages) != 3 {
 		t.Fatal("system update lost", err)
 	}
 	for _, invalid := range []*pb.GenerateRequest{

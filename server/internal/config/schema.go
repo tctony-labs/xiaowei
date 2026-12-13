@@ -169,6 +169,10 @@ func isOverride(name string) bool {
 }
 
 func setOverride(target reflect.Value, value string) bool {
+	if target.Kind() == reflect.Pointer && scalarTag(target.Type().Elem()) != "" {
+		target.Set(reflect.New(target.Type().Elem()))
+		target = target.Elem()
+	}
 	if target.Kind() != reflect.Slice {
 		return setScalar(target, value)
 	}

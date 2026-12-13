@@ -16,6 +16,9 @@ server:
 #   auxiliary_model_id: terra
 #   context_window: 400000
 #   max_tokens: 32768
+#   compat:  # Optional overrides for compatible endpoints
+#     incremental_tools: true  # Responses / Messages
+#     allowed_tools: true      # Responses / Chat Completions
 
 database:
   host: "127.0.0.1"

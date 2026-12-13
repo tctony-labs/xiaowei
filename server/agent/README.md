@@ -31,7 +31,18 @@ Go 的 [assistant](../internal/assistant/chat.go) 提供创建、观察、发送
 | `anthropic-messages` | Messages | `/v1/messages` |
 | `google-generative-ai` | Gemini | `/v1beta/models/{model_id}:streamGenerateContent?alt=sse` |
 
-前三种由 `go-llm` 处理。Gemini 使用 Google Gen AI Go SDK，保留代理地址前缀，将末尾的 `/v1` 替换为 `/v1beta`。所有协议共用文本历史和输出事件转换，生成失败不自动重发。
+四种协议共用 Pi Go 的流式生成与历史转换。常规对话按会话使用稳定的缓存键，隔离生成不传会话标识。Gemini 将地址末尾的 `/v1` 替换为 `/v1beta`。
+
+| 协议 | 新增工具 | 移除工具 |
+|---|---|---|
+| Responses | `additional_tools` | 保留历史，追加不可用提示并用 `allowed_tools` 限制调用 |
+| Anthropic Messages | `tool_addition` | `tool_removal` |
+| Chat Completions | 更新完整列表 | 支持 `allowed_tools` 时保持原声明，只更新可选集合 |
+| Gemini | 更新完整列表 | 更新完整列表 |
+
+`llm.compat.incremental_tools` 控制 Responses 和 Messages 的增量能力，默认开启。兼容代理不支持时设为 `false`。Messages 使用 Pi 的 inline-tools 和缓存断点。实际命中情况由供应商决定。
+
+`llm.compat.allowed_tools` 控制 OpenAI 协议的工具白名单。默认在增量 Responses 和 `api.openai.com` 的 Chat Completions 上启用，兼容 Chat 代理确认支持后可显式设为 `true`。移除全部工具时使用 `tool_choice: none`。关闭白名单后发生移除时发送当前完整列表。Go 按当前有效集合检查模型输出，Rust 在执行前再次校验会话可见性。
 
 ### WebFetch
 
@@ -53,3 +64,5 @@ XIAOWEI_TEST_AGENT_BIN="$PWD/target/debug/xiaowei-server-agent" \
 ```
 
 把上述测试名替换为 `^TestLiveWebFetch$` 可验证网页提取和结果回传。需要配置辅助模型，并能访问测试网页。该测试会请求 example.com 并调用配置的两个模型。
+
+使用同一配置运行 `go -C server test -v -count=1 -run '^TestLiveToolChanges$' ./internal/llm` 可单独检验六轮工具变化和缓存统计，只使用合成工具声明。

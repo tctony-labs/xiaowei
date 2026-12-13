@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sky-valley/pi/ai"
 	pb "github.com/tctony-labs/xiaowei/contracts/out/proto-server-go/gen/xiaowei/llm"
 	"github.com/tctony-labs/xiaowei/server/internal/config"
 	"google.golang.org/protobuf/proto"
@@ -86,9 +87,14 @@ func TestToolRoundTrip(t *testing.T) {
 			}
 			upstream := httptest.NewServer(http.HandlerFunc(handler))
 			defer upstream.Close()
+			id := "fixture"
+			if p.api == config.Gemini {
+				// Gemini 3 requires matching function IDs on calls and results.
+				id = "gemini-3-fixture"
+			}
 			model, err := NewModel(t.Context(), &config.LLM{
 				API: p.api, BaseURL: upstream.URL + "/v1", APIKey: "fixture-key",
-				ModelID: "fixture", AuxiliaryModelID: "aux", MaxTokens: 256, ContextWindow: 32768,
+				ModelID: id, AuxiliaryModelID: "aux", MaxTokens: 256, ContextWindow: 32768,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -141,7 +147,12 @@ func testToolHistory(t *testing.T, service *Service) {
 	}
 	msg := generate()
 	call := msg.Content[0].GetToolCall()
-	if msg.StopReason != pb.FinishReason_FINISH_REASON_TOOL_USE || call.GetId() != "call1" ||
+	expectedID := "call1"
+	if msg.Api == config.Responses {
+		// Pi keeps the Responses item ID with its call ID for replay.
+		expectedID += "|fc"
+	}
+	if msg.StopReason != pb.FinishReason_FINISH_REASON_TOOL_USE || call.GetId() != expectedID ||
 		call.Name != "WebFetch" || call.GetArgumentsJson() != `{"url":"page"}` {
 		t.Fatal("invalid tool message", msg)
 	}
@@ -188,7 +199,7 @@ func TestToolContextUpdates(t *testing.T) {
 		}}},
 	}}
 	out, err := textRequest(TestModel().Info, req)
-	if err != nil || len(out.Tools) != 0 {
+	if err != nil || len(ai.GetCurrentTools(out.Messages)) != 0 {
 		t.Fatal("removed tool still visible", err)
 	}
 	initial.ParametersJson = "[]"

@@ -129,3 +129,22 @@ func TestOptionalModelFromEnvironment(t *testing.T) {
 		t.Fatal("accepted overflowing int32")
 	}
 }
+
+func TestToolCompatibilityOverrides(t *testing.T) {
+	cleanOverrides(t)
+	t.Setenv("XIAOWEI_FIXTURE_KEY", "test")
+	path := configFile(t, validYAML+modelYAML+"  compat:\n    incremental_tools: false\n")
+	t.Setenv("XIAOWEI_LLM__COMPAT__ALLOWED_TOOLS", "true")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := cfg.LLM.Compat
+	if c.IncrementalTools == nil || *c.IncrementalTools || c.AllowedTools == nil || !*c.AllowedTools {
+		t.Fatal("tool overrides not applied")
+	}
+	t.Setenv("XIAOWEI_LLM__COMPAT__ALLOWED_TOOLS", "unknown")
+	if _, err := Load(path); err == nil {
+		t.Fatal("accepted invalid override")
+	}
+}
