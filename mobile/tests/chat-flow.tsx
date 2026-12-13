@@ -1,5 +1,22 @@
 import { expect, open, test } from "nsh/test";
 
+test("loading stays visible until the first snapshot arrives after a retry", async () => {
+  const app = await open("./tests/ChatFixture.tsx", {
+    clock: {},
+    host: { params: { retryWithHistory: true } },
+  });
+  expect(app.shows("text:我能帮你做什么")).toBe(false);
+  expect(app.shows("id:chat.loading")).toBe(true);
+  const composer = app.layout("id:chat.input");
+  if (!composer) throw new Error("找不到输入框");
+
+  await app.waitFor("text:之前的回答");
+  expect(app.shows("id:chat.loading")).toBe(false);
+  expect(app.shows("text:我能帮你做什么")).toBe(false);
+  expect(app.layout("id:chat.input")?.y).toBe(composer.y);
+  app.dispose();
+}, 25_000);
+
 test("the composer fits multiple lines, caps its height and shrinks when cleared", async () => {
   const app = await open("./tests/ChatFixture.tsx", { clock: {} });
   const input = "id:chat.input";
@@ -22,6 +39,7 @@ test("dots follow only the active reply and stop preserves the partial answer", 
   const app = await open("./tests/ChatFixture.tsx", { clock: {} });
   expect(app.enabled("id:chat.send")).toBe(false);
   await app.type("id:chat.input", "帮我写一张海边的明信片");
+  expect(app.shows("id:chat.loading")).toBe(false);
   expect(app.shows("text:我能帮你做什么")).toBe(true);
   await app.press("id:chat.send");
   expect(app.shows("text:我能帮你做什么")).toBe(false);
@@ -102,6 +120,8 @@ test("reopening replaces history, including an empty snapshot, without resending
 
   await app.type("id:chat.input", "空快照");
   await app.press("id:chat.send");
+  expect(app.shows("id:chat.loading")).toBe(false);
+  expect(app.shows("text:离线期间完成")).toBe(true);
   await app.clock?.runFor(1500);
   expect(app.shows("text:我能帮你做什么")).toBe(true);
   expect(app.shows("text:离线期间完成")).toBe(false);

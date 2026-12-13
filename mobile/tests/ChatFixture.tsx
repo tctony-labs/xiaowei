@@ -1,5 +1,5 @@
 import { create } from "@bufbuild/protobuf";
-import { cleanup, mount, View } from "nsh";
+import { cleanup, host, mount, View } from "nsh";
 import { ChatStatus, type ChatTurn, ChatTurnSchema, ChatUpdateSchema } from "proto-mobile-ts";
 import { Conversation } from "../src/chat/Conversation";
 import type { ChatClient } from "../src/gateway";
@@ -13,6 +13,18 @@ function ChatFixture() {
 
   const client: ChatClient = {
     observe(signal, receive) {
+      if (host.params.retryWithHistory && !turns.length) {
+        turns.push(
+          create(ChatTurnSchema, {
+            runId: "1",
+            user: "上一条消息",
+            reply: "之前的回答",
+            status: ChatStatus.DONE,
+          }),
+        );
+        return Promise.reject(new Error("initial observation failed"));
+      }
+
       receive(create(ChatUpdateSchema, { sessionId, snapshot: true, turns: [...turns] }));
       publish = (turn) => receive(create(ChatUpdateSchema, { sessionId, turns: [turn] }));
       return new Promise<void>((resolve) => {

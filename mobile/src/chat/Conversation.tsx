@@ -83,7 +83,7 @@ function Composer(props: { chat: Chat; submit: () => void }) {
   );
 }
 
-function GenerationDot(props: { delay: number }) {
+function ActivityDot(props: { delay: number }) {
   const motion = createMotion();
   effect(() => {
     if (reduceMotion()) {
@@ -109,17 +109,17 @@ function GenerationDot(props: { delay: number }) {
   return <View class="size-1 rounded-full bg-[#14243b]" style={motion.style} />;
 }
 
-function GenerationDots() {
+function ActivityDots(props: { testID: string; label: string }) {
   return (
     <View
-      testID="chat.dots"
-      accessibilityLabel="正在回答"
+      testID={props.testID}
+      accessibilityLabel={props.label}
       class="h-3 w-7 flex-row items-center justify-end gap-1"
       style={{ verticalAlign: "middle" }}
     >
-      <GenerationDot delay={0} />
-      <GenerationDot delay={160} />
-      <GenerationDot delay={320} />
+      <ActivityDot delay={0} />
+      <ActivityDot delay={160} />
+      <ActivityDot delay={320} />
     </View>
   );
 }
@@ -149,7 +149,12 @@ export function Conversation(props: { client: () => ChatClient | undefined }) {
         keyboardDismissMode="on-drag"
       >
         <View onLayout={showLatest} class="gap-8 px-5 py-6">
-          <If when={!chat.messages().length}>
+          <If when={chat.loading()}>
+            <View class="items-center">
+              <ActivityDots testID="chat.loading" label="正在加载对话" />
+            </View>
+          </If>
+          <If when={!chat.loading() && !chat.messages().length}>
             <Text class="relative -top-[5px] text-center text-[23px] font-semibold text-[#14243b]">
               我能帮你做什么
             </Text>
@@ -169,7 +174,7 @@ export function Conversation(props: { client: () => ChatClient | undefined }) {
                   <Text class="text-[17px] text-[#14243b]" style={{ lineHeight: 27 }}>
                     {message().reply}
                     <If when={message().status === ChatStatus.RUNNING}>
-                      <GenerationDots />
+                      <ActivityDots testID="chat.dots" label="正在回答" />
                     </If>
                   </Text>
                   <If when={message().status === ChatStatus.STOPPED}>

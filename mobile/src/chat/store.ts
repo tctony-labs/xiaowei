@@ -7,7 +7,9 @@ type Session = { id: string; api: ChatClient };
 
 export function createConversation(client: () => ChatClient | undefined) {
   const draft = signal("");
-  const messages = signal<ChatTurn[]>([]);
+  const history = signal<ChatTurn[] | undefined>(undefined);
+  const loading = () => history() === undefined;
+  const messages = () => history() ?? [];
   const notice = signal("");
   const request = signal<Session | undefined>(undefined);
   const pending = () => Boolean(request());
@@ -40,14 +42,14 @@ export function createConversation(client: () => ChatClient | undefined) {
           if (signal.aborted) return;
           if (update.snapshot) {
             session = { id: update.sessionId, api };
-            messages.set(update.turns);
+            history.set(update.turns);
             delay = 1000;
             failures = 0;
           } else if (session?.id === update.sessionId) {
             // The native client sends whole turns, including all text received so far.
             const turns = new Map(messages().map((turn) => [turn.runId, turn]));
             for (const turn of update.turns) turns.set(turn.runId, turn);
-            messages.set([...turns.values()]);
+            history.set([...turns.values()]);
           }
         });
       } catch {
@@ -99,7 +101,7 @@ export function createConversation(client: () => ChatClient | undefined) {
         // After resubscription only the new snapshot can update history.
         if (session === target && !messages().some((turn) => turn.runId === runId)) {
           const turn = create(ChatTurnSchema, { runId, user: text, status: ChatStatus.RUNNING });
-          messages.set([...messages(), turn]);
+          history.set([...messages(), turn]);
         }
         if (draft() === original) {
           draft.set("");
@@ -134,5 +136,5 @@ export function createConversation(client: () => ChatClient | undefined) {
   }
 
   cleanup(() => clearTimeout(noticeTimeout));
-  return { draft, messages, notice, pending, sent, running, send, stop };
+  return { draft, loading, messages, notice, pending, sent, running, send, stop };
 }

@@ -70,12 +70,12 @@ test("sign in, authenticate the socket, resume the session and sign out", async 
     expect(Math.abs(title.x + title.width / 2 - center)).toBeLessThan(1);
     expect(Math.abs(title.y + title.height / 2 - menu.y - menu.height / 2)).toBeLessThan(1);
     expect(app.shows("text:小微")).toBe(false);
-    expect(app.shows("text:我能帮你做什么")).toBe(true);
+    expect(app.shows("text:我能帮你做什么")).toBe(false);
     expect(app.shows("id:chat.example")).toBe(false);
     expect(app.enabled("id:chat.send")).toBe(false);
-    const greeting = app.layout("text:我能帮你做什么");
+    const loading = app.layout("id:chat.loading");
     const composer = app.layout("id:chat.input");
-    if (!greeting || !composer) throw new Error("找不到欢迎语或输入框");
+    if (!loading || !composer) throw new Error("找不到加载动画或输入框");
     await app.type("id:chat.input", "帮我写一张海边的明信片");
     await app.waitUntil(() => app.enabled("id:chat.send"));
     await app.press("id:chat.send");
@@ -84,12 +84,12 @@ test("sign in, authenticate the socket, resume the session and sign out", async 
     expect(app.shows("id:chat.dots")).toBe(false);
     const toast = app.layout("id:chat.notice");
     if (!toast) throw new Error("找不到未发送提示");
-    expect(toast.y).toBeGreaterThanOrEqual(greeting.y + greeting.height);
+    expect(toast.y).toBeGreaterThanOrEqual(loading.y + loading.height);
     expect(toast.y + toast.height).toBeLessThan(composer.y);
-    expect(app.layout("text:我能帮你做什么")?.y).toBe(greeting.y);
+    expect(app.layout("id:chat.loading")?.y).toBe(loading.y);
     expect(app.layout("id:chat.input")?.y).toBe(composer.y);
     await app.waitUntil(() => !app.shows("id:chat.notice"), { timeout: 5000 });
-    expect(app.layout("text:我能帮你做什么")?.y).toBe(greeting.y);
+    expect(app.layout("id:chat.loading")?.y).toBe(loading.y);
     expect(app.layout("id:chat.input")?.y).toBe(composer.y);
     await app.press("id:chat.account");
   }
