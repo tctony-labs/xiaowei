@@ -1,7 +1,8 @@
 //! Dispatch complete Gateway frames independently of the underlying byte transport.
+mod streams;
 pub(crate) mod wire;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -41,10 +42,17 @@ pub(crate) struct Local {
 }
 
 impl Local {
-    pub fn new(handlers: Vec<InvokeRegistration>) -> Result<Self, GatewayError> {
+    pub fn new(handlers: Vec<InvokeRegistration>, streams: bool) -> Result<Self, GatewayError> {
+        for handler in &handlers {
+            if handler.route.kind == crate::MethodKind::ServerStreaming
+                && handler.stream_handler.is_none()
+            {
+                return Err(invalid("missing stream handler"));
+            }
+        }
         let registry = XwInvokeRegistry::new();
         let owner = registry.register_owner("rust", handlers, vec![])?;
-        let manifest = wire::manifest(registry.manifest(&owner)?)?;
+        let manifest = wire::manifest(registry.manifest(&owner)?, streams)?;
         Ok(Self {
             registry,
             owner,
@@ -56,21 +64,21 @@ impl Local {
 #[derive(Clone, Copy)]
 pub(crate) struct Role {
     prefix: &'static str,
-    remote_cancel: bool,
+    streams: bool,
 }
 
 impl Role {
     #[cfg(feature = "nsh")]
     const NSH: Self = Self {
         prefix: "r:",
-        remote_cancel: true,
+        streams: false,
     };
 
     #[cfg(all(unix, feature = "uds"))]
     pub fn uds(listener: bool) -> Self {
         Self {
             prefix: if listener { "l:" } else { "d:" },
-            remote_cancel: false,
+            streams: true,
         }
     }
 }
@@ -82,11 +90,14 @@ pub struct Endpoint {
     registry: Arc<XwInvokeRegistry>,
     owner: Owner,
     runtime: tokio::runtime::Handle,
-    imports: HashMap<String, (Route, u32)>,
+    imports: HashMap<String, wire::Import>,
+    policies: HashMap<String, pb::StreamPolicy>,
+    streams: Mutex<HashMap<String, streams::Producer>>,
+    pulls: Mutex<HashSet<String>>,
     sequence: AtomicU64,
     outgoing: mpsc::Sender<Vec<u8>>,
     receiver: tokio::sync::Mutex<mpsc::Receiver<Vec<u8>>>,
-    pending: Mutex<HashMap<String, oneshot::Sender<WireResult>>>,
+    pending: Mutex<HashMap<String, oneshot::Sender<pb::Result>>>,
     inbound: Mutex<HashMap<String, CancelHandle>>,
     closed: CancelHandle,
 }
@@ -105,7 +116,7 @@ impl Endpoint {
         let Some(Body::Hello(hello)) = frame.body else {
             return Err(invalid("expected Gateway hello"));
         };
-        let local = Local::new(handlers)?;
+        let local = Local::new(handlers, false)?;
         let ready = local.manifest.clone();
         let endpoint = Self::attach(
             local,
@@ -125,7 +136,7 @@ impl Endpoint {
         role: Role,
         peer: CallContext,
     ) -> Result<Arc<Self>, GatewayError> {
-        let imports = wire::imports(remote)?;
+        let imports = wire::imports(remote, role.streams)?;
         for entry in &local.manifest.routes {
             if entry
                 .route
@@ -138,6 +149,17 @@ impl Endpoint {
                 ));
             }
         }
+        let policies = local
+            .manifest
+            .routes
+            .iter()
+            .filter_map(|entry| {
+                Some((
+                    entry.route.as_ref()?.name.clone(),
+                    entry.stream_policy.clone()?,
+                ))
+            })
+            .collect();
         let Local {
             registry, owner, ..
         } = local;
@@ -150,6 +172,9 @@ impl Endpoint {
             owner,
             runtime: tokio::runtime::Handle::current(),
             imports,
+            policies,
+            streams: Mutex::default(),
+            pulls: Mutex::default(),
             sequence: AtomicU64::new(1),
             outgoing,
             receiver: tokio::sync::Mutex::new(receiver),
@@ -167,6 +192,9 @@ impl Endpoint {
                 }
             },
         );
+        if role.streams {
+            endpoint.install_streams()?;
+        }
         Ok(endpoint)
     }
 
@@ -201,6 +229,7 @@ impl Endpoint {
     }
 
     fn reply(&self, id: String, outcome: Outcome) -> Result<(), GatewayError> {
+        self.pulls.lock().unwrap().remove(&id);
         self.emit(
             id,
             Body::Result(pb::Result {
@@ -227,6 +256,13 @@ impl Endpoint {
             return Err(invalid("invalid Gateway session or request ID"));
         }
         let id = frame.id;
+        if !matches!(frame.body, Some(Body::Result(_)))
+            && (self.inbound.lock().unwrap().contains_key(&id)
+                || self.streams.lock().unwrap().contains_key(&id)
+                || self.pulls.lock().unwrap().contains(&id))
+        {
+            return Err(invalid("duplicate request"));
+        }
         match frame.body {
             Some(Body::Invoke(call)) => {
                 if !call.context_ref.is_empty() {
@@ -236,16 +272,13 @@ impl Endpoint {
                 if let Err(error) = check_size(&call.payload, call.service_options.as_deref()) {
                     return self.reply(id, wire::outcome(Err(error)));
                 }
-                let route = match wire::route(call.route) {
+                let route = match wire::route(call.route, crate::MethodKind::Unary) {
                     Ok(route) => route,
                     Err(error) => return self.reply(id, wire::outcome(Err(error))),
                 };
                 let cancel = CancelHandle::new();
                 {
                     let mut inbound = self.inbound.lock().unwrap();
-                    if inbound.contains_key(&id) {
-                        return Err(invalid("duplicate invocation"));
-                    }
                     if inbound.len() >= LIMIT {
                         drop(inbound);
                         let error = GatewayError::new(ErrorCode::ConcurrencyFull, "Gateway busy");
@@ -274,7 +307,7 @@ impl Endpoint {
                     let _ = endpoint.reply(id, wire::outcome(result));
                 });
             }
-            Some(Body::InvokeCancel(target)) if self.role.remote_cancel => {
+            Some(Body::InvokeCancel(target)) => {
                 if let Some(cancel) = self.inbound.lock().unwrap().get(&target) {
                     cancel.cancel();
                 }
@@ -283,12 +316,17 @@ impl Endpoint {
             Some(Body::Result(result)) => {
                 // Cancellation acknowledgements and late results have no waiting caller.
                 if let Some(sender) = self.pending.lock().unwrap().remove(&id) {
-                    let decoded = wire::decode_result(result).and_then(|data| {
-                        check_size(&data, None)?;
-                        Ok(data)
-                    });
-                    let _ = sender.send(decoded);
+                    let _ = sender.send(result);
                 }
+            }
+            Some(Body::StreamOpen(call)) if self.role.streams => return self.open_local(id, call),
+            Some(Body::StreamNext(target)) if self.role.streams => {
+                self.pulls.lock().unwrap().insert(id.clone());
+                return self.pull(id, target);
+            }
+            Some(Body::StreamCancel(target)) if self.role.streams => {
+                self.cancel_stream(&target);
+                self.reply(id, Outcome::Ack(()))?;
             }
             _ => return Err(invalid("unsupported Gateway operation")),
         }
@@ -310,13 +348,34 @@ impl Endpoint {
         service_options: Option<Vec<u8>>,
         cancel: CancelHandle,
     ) -> WireResult {
-        let (actual, timeout) = self
+        let entry = self
             .imports
             .get(&route.name)
             .ok_or_else(|| GatewayError::new(ErrorCode::UnknownRoute, "route not registered"))?;
-        actual.accepts(&route)?;
+        entry.route.accepts(&route)?;
         check_size(&payload, service_options.as_deref())?;
         let id = self.next_id();
+        let body = Body::Invoke(pb::Call {
+            route: Some(wire::encode_route(route)),
+            payload,
+            service_options,
+            context_ref: vec![],
+        });
+        let result = tokio::select! {
+            result = self.request(&id, body, entry.timeout_ms) => result?,
+            _ = cancel.cancelled() => return Err(crate::rpc::cancelled()),
+        };
+        let data = wire::decode_result(result)?;
+        check_size(&data, None)?;
+        Ok(data)
+    }
+
+    async fn request(
+        &self,
+        id: &str,
+        body: Body,
+        timeout: u32,
+    ) -> Result<pb::Result, GatewayError> {
         let (sender, receiver) = oneshot::channel();
         {
             let mut pending = self.pending.lock().unwrap();
@@ -326,28 +385,18 @@ impl Endpoint {
                     "Gateway busy",
                 ));
             }
-            pending.insert(id.clone(), sender);
+            pending.insert(id.to_owned(), sender);
         }
         let _guard = Pending {
             endpoint: self,
-            id: &id,
+            id,
+            unary: matches!(body, Body::Invoke(_)),
         };
-        self.emit(
-            id.clone(),
-            Body::Invoke(pb::Call {
-                route: Some(wire::encode_route(route)),
-                payload,
-                service_options,
-                context_ref: vec![],
-            }),
-        )?;
-        tokio::select! {
-            result = receiver => result.unwrap_or_else(|_| Err(closed())),
-            _ = cancel.cancelled() => Err(crate::rpc::cancelled()),
-            _ = tokio::time::sleep(Duration::from_millis(u64::from(*timeout) + 1000)) => {
-                Err(GatewayError::new(ErrorCode::Timeout, "remote handler timed out"))
-            }
-        }
+        self.emit(id.to_owned(), body)?;
+        tokio::time::timeout(Duration::from_millis(u64::from(timeout) + 1000), receiver)
+            .await
+            .map_err(|_| GatewayError::new(ErrorCode::Timeout, "remote handler timed out"))?
+            .map_err(|_| closed())
     }
 
     #[cfg(all(unix, feature = "uds"))]
@@ -361,6 +410,9 @@ impl Endpoint {
         for (_, call) in self.inbound.lock().unwrap().drain() {
             call.cancel();
         }
+        for (_, stream) in self.streams.lock().unwrap().drain() {
+            stream.cancel.cancel();
+        }
         self.pending.lock().unwrap().clear();
     }
 }
@@ -369,12 +421,13 @@ impl Endpoint {
 struct Pending<'a> {
     endpoint: &'a Endpoint,
     id: &'a str,
+    unary: bool,
 }
 
 impl Drop for Pending<'_> {
     fn drop(&mut self) {
         let pending = self.endpoint.pending.lock().unwrap().remove(self.id);
-        if pending.is_some() && self.endpoint.role.remote_cancel {
+        if pending.is_some() && self.unary {
             let _ = self.endpoint.emit(
                 self.endpoint.next_id(),
                 Body::InvokeCancel(self.id.to_owned()),

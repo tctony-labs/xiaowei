@@ -6,7 +6,7 @@
 
 ## What
 
-iOS 界面已经确认，先把登录与对话交互接入[正式客户端](../../../mobile/README.md)。后台已确认由 Go Server 和 Rust Agent 分别发布镜像，用 Compose 一起运行。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接，通用协议和 UDS 双向一元调用已落地，后台业务尚未接入。
+iOS 界面已经确认，先把登录与对话交互接入[正式客户端](../../../mobile/README.md)。后台已确认由 Go Server 和 Rust Agent 分别发布镜像，用 Compose 一起运行。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接，通用协议、UDS 双向一元调用、响应流和取消已落地，后台业务尚未接入。
 
 ## How
 
@@ -46,7 +46,7 @@ flowchart LR
 - [x] S1a 已完成[通用协议](../../../contracts/proto/gateway/protocol.proto)、三语言生成、互读和[现有适配器兼容验证](../../../gateway/tests/README.md#gateway-v1-协议兼容)。
 - [x] 在 S1a 后插入 [NSH 移动端接入](../../../mobile/README.md#应用内通信)，使用 Gateway v1 双向调用账号和连接观察器。
 - [x] S1b 完成 [UDS 双向一元调用](../../../gateway/README.md#unix-socket)，Go、Rust、TS 的九种组合均已互通。
-- [ ] S2 实现 UDS 响应流、按需读取、远端取消和断线清理。
+- [x] S2 完成 UDS 响应流、按需读取、远端取消和断线清理。
 - [ ] 评审 Rust 入口、共用消息转换的包位置和会话恢复要求。早期后台试验已清理。
 
 ### Server 实施切片（建议）
@@ -77,7 +77,7 @@ flowchart LR
 | S5b · iOS 联调 | 从 xw-api 经 xiaowei-mobile、NSH 接入已认证的响应流和取消，复用登录连接与已有 UI | iOS 展示增量、停止并继续追问。切后台后已接纳的回答继续执行，回前台用快照替换旧视图，不丢失或重复拼接 |
 | S6 · 分镜像独立更新 | Compose 运行 Go 和 Rust 两个镜像，共享专用 socket 目录。Go 监听，Rust 主动连接和重连 | 回答中只替换 Agent，Go 和账号连接保持，未完成回答明确中断。新 Agent 可接收下一次输入，旧请求不自动重放 |
 
-**实施顺序**。下一步实施 S2。S3a 可与 S2 并行，开始前先确认下面的包边界。S3b 通过后 S4 与 S5 可并行，S5 沿用测试模型。最后用真实模型做 S6 验收。
+**实施顺序**。下一步是 S3a，开始前先确认下面的包边界。S3b 通过后 S4 与 S5 可并行，S5 沿用测试模型。最后用真实模型做 S6 验收。
 
 **需要提前核对的边界**
 
@@ -87,6 +87,8 @@ flowchart LR
 - S6 暂按内存会话估算。独立更新不保证恢复历史，若首版要求 Agent 重启后继续原对话，另拆持久化与恢复。工具、任务调度和设备协作不在首版范围内。
 
 ## Outcome
+
+2026-12-13 S2 已完成。Go、Rust、Node.js 复用 Gateway v1 的流和取消帧，[九种组合](../../../gateway/tests/README.md#unix-socket)均可在挂起读取时反向调用。三端均验证取消只影响目标、重复取消仍有确认、并发达到限额后拒绝新流。断开后不重放旧请求，旧结果不会进入新连接。未新增 proto 或接入后台业务，NSH 保持一元调用与取消。
 
 2026-12-13 S1b 已完成。[Gateway 互操作测试](../../../gateway/tests/README.md#unix-socket)用独立进程跑通 Go、Rust 和 Node.js 九种监听与连接组合，在同一连接内嵌套调用，验证空 PB、非空 PB 和结构化错误。三端均拒绝不兼容的握手，未知方法和不匹配的调用不会分发到其他服务，过期代次会结束连接。各端单测覆盖分帧和在途调用断线。Rust 与 TS 复用 NSH 的帧分发逻辑，iPhone 17 Pro 模拟器三项回归通过。未修改服务端业务、模型或部署。
 

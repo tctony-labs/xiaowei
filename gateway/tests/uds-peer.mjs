@@ -17,6 +17,12 @@ const [, , role, path] = process.argv;
 const listener = role === "listen";
 const local = route(listener ? "Fixture" : "PeerFixture");
 const remote = route(listener ? "PeerFixture" : "Fixture");
+const watch = {
+  ...route("Fixture"),
+  name: "testing.Fixture.Watch",
+  output: "testing.Changed",
+  kind: "serverStreaming",
+};
 const services = {
   peer: { caller: "fixture", trusted: true },
   required: [{ route: remote }],
@@ -34,6 +40,19 @@ const services = {
   ],
 };
 if (listener) {
+  services.handlers.push({
+    route: watch,
+    async streamHandler(payload, client) {
+      if (payload[1] === 3) await client.invoke(remote, payload);
+      return {
+        async *[Symbol.asyncIterator]() {
+          await client.invoke(remote, payload);
+          yield new Uint8Array();
+          yield Uint8Array.of(10, 2, 16, 1);
+        },
+      };
+    },
+  });
   const server = await listen(path, async (socket) => {
     const session = await accept(socket, services);
     await session.closed;
@@ -41,8 +60,15 @@ if (listener) {
   });
   console.log("ready");
 } else {
+  services.required.push({ route: watch });
   const session = await connect(path, services);
   try {
+    const chunks = [];
+    const stream = await session.client.stream(watch, new Uint8Array());
+    for await (const item of stream) chunks.push([...item]);
+    assert.deepEqual(chunks, [[], [10, 2, 16, 1]]);
+    const failed = await session.client.stream(watch, Uint8Array.of(16, 2));
+    await assert.rejects(failed.next(), { detail: { code: "NOT_FOUND", message: "missing" } });
     for (const data of [[], [16, 1]]) {
       const result = await session.client.invoke(remote, Uint8Array.from(data));
       assert.deepEqual([...result], data);

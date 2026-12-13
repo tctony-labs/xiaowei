@@ -2,7 +2,7 @@
 
 [Super Agent 记录](../2026-11-30-super-agent.md) · [当前使用场景](server-architecture.md) · [帧定义](../../../../contracts/proto/gateway/protocol.proto) · [跨语言样例](../../../../contracts/tests/protocol-vectors.json)
 
-S1a 已完成通用协议与三语言契约包。S1b 已接入 [Go、Rust 和 Node.js 的 UDS 双向一元调用](../../../../gateway/README.md#unix-socket)。当前仅接收一元方法清单，调用取消仅结束本地等待。下文的远端取消、流和事件为后续设计。
+S1a 已完成通用协议与三语言契约包。S1b 与 S2 已在 [Go、Rust 和 Node.js 的 UDS 适配器](../../../../gateway/README.md#unix-socket)实现双向一元调用、按需响应流和远端取消。事件与订阅保留协议定义，尚未接入 UDS。
 
 Gateway 的两个端点通过一条全双工 Unix 域流式套接字（`SOCK_STREAM`）通信。Go、Rust、TypeScript（Node.js）均可监听或主动连接，握手后均可发起和处理调用。协议不指定宿主、业务、进程生命周期或 socket 路径。
 
@@ -15,7 +15,7 @@ Gateway Core 负责本地注册、路由、授权和执行。通用协议描述�
 | [NSH（进程内 FFI）](../../../../mobile/README.md#应用内通信) | 每次传递一个完整 PB Frame，无长度前缀 | 已接入清单、双向一元调用和取消 |
 | Node-API（FFI） | 函数参数和回调 | 沿用已有实现 |
 | MessagePort、Electron IPC | 消息对象 | 沿用已有实现 |
-| UDS（SOCK_STREAM） | 每个 PB Frame 前加 4 字节长度 | 已接入分帧、清单交换和一元调用，S2 做流和取消 |
+| UDS（SOCK_STREAM） | 每个 PB Frame 前加 4 字节长度 | 已接入分帧、清单交换、一元调用、响应流和取消 |
 
 S1a 定义完整的通用消息，包括事件订阅、投递和退订。事件的 UDS 运行时后续按需实现。在实现之前，UDS 端点不公布事件。已有适配器可按需复用公共类型，无需把每次调用封装成完整 Frame。
 
@@ -112,4 +112,4 @@ sequenceDiagram
 
 ## 验证范围
 
-S1a 已接入[正式契约测试](../../../../contracts/README.md#生成与检查)，覆盖原有 14 个样例的 PB 字节和新增 11 个清单与事件样例。[S1b 测试](../../../../gateway/tests/README.md#unix-socket)覆盖分帧、握手、清单兼容性和双向调用。S2 验证流控、远端取消和断线清理。
+S1a 已接入[正式契约测试](../../../../contracts/README.md#生成与检查)，覆盖原有 14 个样例的 PB 字节和新增 11 个清单与事件样例。[UDS 测试](../../../../gateway/tests/README.md#unix-socket)覆盖 S1b 的分帧、握手、清单兼容性和双向调用，以及 S2 的按需读取、流控、远端取消、断线清理和重连隔离。

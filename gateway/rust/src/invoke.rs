@@ -117,12 +117,18 @@ pub(crate) struct State {
     pub(crate) events: EventState,
 }
 
+struct RemoteStreams {
+    open: RemoteStream,
+    owner: Owner,
+    policies: HashMap<String, StreamPolicy>,
+}
+
 #[derive(Default)]
 pub struct XwInvokeRegistry {
     pub(crate) state: Mutex<State>,
     pub remote_events: crate::event::RemoteEvents,
     remote: RwLock<Option<RemoteInvoker>>,
-    remote_stream: RwLock<Option<RemoteStream>>,
+    remote_stream: RwLock<Option<RemoteStreams>>,
     admissions: stream::Admissions,
     calls: Mutex<Vec<(String, crate::rpc::WeakCancelHandle)>>,
     streams: Mutex<Vec<std::sync::Weak<stream::Life>>>,
@@ -387,7 +393,25 @@ impl XwInvokeRegistry {
     }
 
     pub fn set_remote_stream(&self, remote: RemoteStream) {
-        *self.remote_stream.write().unwrap() = Some(remote);
+        let owner = Owner {
+            id: 0,
+            name: "remote".into(),
+            closed: watch::channel(false).0,
+        };
+        self.set_remote_stream_for_owner(remote, owner, HashMap::new());
+    }
+
+    pub(crate) fn set_remote_stream_for_owner(
+        &self,
+        open: RemoteStream,
+        owner: Owner,
+        policies: HashMap<String, StreamPolicy>,
+    ) {
+        *self.remote_stream.write().unwrap() = Some(RemoteStreams {
+            open,
+            owner,
+            policies,
+        });
     }
     pub fn cleanup_stream_caller(&self, caller: &str) {
         for (id, handle) in self.calls.lock().unwrap().iter() {
@@ -443,10 +467,18 @@ impl XwInvokeRegistry {
                     "local stream missing",
                 ));
             }
-            let remote = self.remote_stream.read().unwrap().clone().ok_or_else(|| {
-                GatewayError::new(ErrorCode::UnknownRoute, "stream route missing")
-            })?;
-            let policy = StreamPolicy::default();
+            let (remote, owner, policy) = {
+                let binding = self.remote_stream.read().unwrap();
+                let remote = binding.as_ref().ok_or_else(|| {
+                    GatewayError::new(ErrorCode::UnknownRoute, "stream route missing")
+                })?;
+                let policy = remote
+                    .policies
+                    .get(&route.name)
+                    .cloned()
+                    .unwrap_or_default();
+                (remote.open.clone(), remote.owner.clone(), policy)
+            };
             let admission = self.admit_stream(&policy, context.caller(), 0)?;
             let mut cancelled = admission.cancel.subscribe();
             let source = tokio::select! {
@@ -454,11 +486,6 @@ impl XwInvokeRegistry {
                 result = tokio::time::timeout(Duration::from_millis(policy.open_timeout_ms),
                     remote(route.clone(), payload, context.clone())) =>
                     result.map_err(|_| GatewayError::new(ErrorCode::Timeout, "remote open timed out"))??,
-            };
-            let owner = Owner {
-                id: 0,
-                name: "remote".into(),
-                closed: watch::channel(false).0,
             };
             source.policy.validate()?;
             let handle = stream::start(

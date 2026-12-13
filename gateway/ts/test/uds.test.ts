@@ -83,3 +83,78 @@ test("closing one connection releases calls and leaves the listener usable", {
     await second.close();
   }
 });
+
+test("a disconnected stream cannot replay its work or answer a new connection", {
+  timeout: 5000,
+}, async (t) => {
+  const work = mkdtempSync(join(tmpdir(), "gw-"));
+  const path = join(work, "test");
+  const route = {
+    kind: "serverStreaming" as const,
+    name: "testing.Fixture.Watch",
+    input: "testing.Envelope",
+    output: "testing.Changed",
+    controlVersion: 3,
+    contractVersion: 1,
+  };
+  const peer = { caller: "fixture", trusted: true };
+  function gate() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+  const started = gate();
+  const release = gate();
+  const cancelled = gate();
+  const calls: number[] = [];
+  const server = await listen(path, async (socket) => {
+    await accept(socket, {
+      peer,
+      handlers: [
+        {
+          route,
+          streamHandler(payload, client) {
+            const id = payload[1];
+            calls.push(id);
+            return {
+              async *[Symbol.asyncIterator]() {
+                if (id === 1) {
+                  client.cancellation().addEventListener("abort", () => cancelled.resolve());
+                  started.resolve();
+                  await release.promise;
+                }
+                yield Uint8Array.of(10, 2, 16, id);
+              },
+            };
+          },
+        },
+      ],
+    });
+  });
+  t.after(() => {
+    release.resolve();
+    server.close();
+    rmSync(work, { recursive: true, force: true });
+  });
+  const open = () => connect(path, { handlers: [], peer, required: [{ route }] });
+  const first = await open();
+  t.after(() => first.close());
+  const stream = await first.client.stream(route, Uint8Array.of(16, 1));
+  const failed = assert.rejects(
+    stream.next(),
+    (error) => error instanceof GatewayFailure && error.detail.code === "OWNER_UNAVAILABLE",
+  );
+  await started.promise;
+  await first.close();
+  await Promise.all([failed, cancelled.promise]);
+  const second = await open();
+  t.after(() => second.close());
+  const fresh = await second.client.stream(route, Uint8Array.of(16, 2));
+  release.resolve();
+  const chunks = [];
+  for await (const item of fresh) chunks.push([...item]);
+  assert.deepEqual(chunks, [[10, 2, 16, 2]]);
+  assert.deepEqual(calls, [1, 2]);
+});

@@ -38,6 +38,8 @@ TS 编码前限制对象节点数、深度及字符串／bytes 预算，防止�
 
 Node.js 使用 [`xiaowei-gateway/uds`](src/uds/index.ts)。监听方在 `listen(path, onSocket)` 的回调中调用 `accept(socket, services)`，主动方用 `connect(path, services)`。宿主传入本地 handlers、对端所需方法 required 和本地赋予对端的 peer 权限。连接提供 `client`、`close()` 和 `closed`。调用见[独立进程示例](../tests/uds-peer.mjs)。
 
+使用 `streamHandler` 注册返回异步迭代器的流式方法。调用方通过 `client.stream(route, payload, { signal })` 打开响应流，用 `for await` 读取。触发 abort 可以中断开流或读取，提前跳出循环也会取消远端流。执行端从 `client.cancellation()` 取得取消信号。
+
 工作区 Node 进程使用 `--conditions=source --import tsx` 加载 Gateway 和协议源码。`node:net` 仅由 UDS 入口加载。
 
 ## NSH 通信适配层

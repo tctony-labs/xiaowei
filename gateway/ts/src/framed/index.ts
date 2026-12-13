@@ -1,13 +1,13 @@
-import { create, fromBinary, type MessageInitShape, toBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { type Frame, FrameSchema, type Manifest, MethodKind } from "proto-gateway-ts";
 import type { Client } from "../core/client.js";
 import {
   accepts,
   type ErrorCode,
   failure,
+  type GatewayError,
   GatewayFailure,
   invalid,
-  type Result,
   type Route,
   success,
 } from "../core/protocol.js";
@@ -18,26 +18,42 @@ import {
   type Registration,
 } from "../core/registry.js";
 
+import { streamError } from "../core/stream.js";
+import {
+  type Body,
+  checkedPolicy,
+  decodePolicy,
+  localStreams,
+  type Outcome,
+  openRemote,
+} from "./streams.js";
+
 export interface FrameEndpoint {
   send(bytes: Uint8Array): void;
   receive(): Promise<Uint8Array | null>;
   close(): Promise<void>;
 }
 
-type Body = MessageInitShape<typeof FrameSchema>["body"];
-type Reply = (result: Result<Uint8Array>) => void;
+type Reply = (result: Outcome | GatewayError) => void;
 
-function registrations(manifest: Manifest): Registration[] {
-  if (manifest.events.length) invalid("Gateway session only supports unary services");
+function registrations(manifest: Manifest, streams: boolean): Registration[] {
+  if (manifest.events.length) invalid("unsupported event registration");
   return manifest.routes.map((entry) => {
-    if (!entry.route || entry.kind !== MethodKind.UNARY || entry.streamPolicy) {
+    const stream = entry.kind === MethodKind.SERVER_STREAMING;
+    if (
+      !entry.route ||
+      (stream
+        ? !streams || !entry.streamPolicy || entry.optionsSchema !== undefined
+        : entry.kind !== MethodKind.UNARY || entry.streamPolicy)
+    ) {
       invalid("invalid Gateway registration");
     }
     return {
-      route: { ...entry.route, kind: "unary" },
+      route: { ...entry.route, kind: stream ? "serverStreaming" : "unary" },
       timeoutMs: entry.timeoutMs,
       maxConcurrency: Number(entry.maxConcurrency),
       optionsSchema: entry.optionsSchema,
+      streamPolicy: entry.streamPolicy && decodePolicy(entry.streamPolicy),
     };
   });
 }
@@ -62,6 +78,11 @@ export async function openSession(
   const { role } = transport;
   const prefix = { listen: "l:", dial: "d:", nsh: "t:" }[role];
   let generation = role === "dial" ? "" : crypto.randomUUID();
+  for (const entry of services.handlers) {
+    if (entry.route.kind === "serverStreaming" && !entry.streamHandler) {
+      invalid("missing stream handler");
+    }
+  }
   const host = new GatewayHost();
   const local = host.registerOwner("local", services.handlers);
   const context = createContext(services.peer);
@@ -75,11 +96,15 @@ export async function openSession(
     return toBinary(FrameSchema, create(FrameSchema, { version: 1, generation, id, body }));
   }
 
+  const streams = role !== "nsh";
+  const producers = localStreams(host, local, context, send);
   const routes = local.manifest.routes.map((route) => {
-    if (route.kind !== "unary") invalid("Gateway session only supports unary services");
+    const stream = route.kind === "serverStreaming";
+    if (stream && (!streams || route.optionsSchema !== undefined)) invalid("invalid stream export");
     return {
       route,
-      kind: MethodKind.UNARY,
+      kind: stream ? MethodKind.SERVER_STREAMING : MethodKind.UNARY,
+      streamPolicy: stream ? checkedPolicy(route.streamPolicy) : undefined,
       timeoutMs: route.timeoutMs,
       maxConcurrency: BigInt(route.maxConcurrency),
       optionsSchema: route.optionsSchema,
@@ -107,12 +132,13 @@ export async function openSession(
       }
       const expected = role === "dial" ? "hello" : "ready";
       if (frame.body.case !== expected) invalid("unexpected handshake frame");
-      const imported = registrations(frame.body.value);
+      const imported = registrations(frame.body.value, streams);
       for (const required of services.required ?? []) {
         const entry = imported.find(({ route }) => route.name === required.route.name);
         if (
           !entry ||
-          !accepts(entry.route, required.route).ok ||
+          entry.route.kind !== required.route.kind ||
+          !accepts({ ...entry.route, kind: "unary" }, { ...required.route, kind: "unary" }).ok ||
           entry.optionsSchema !== required.optionsSchema
         ) {
           throw new GatewayFailure({
@@ -121,37 +147,31 @@ export async function openSession(
           });
         }
       }
-      const timeouts = new Map(imported.map((entry) => [entry.route.name, entry.timeoutMs]));
+      const methods = new Map(imported.map((entry) => [entry.route.name, entry]));
       const owner = host.registerOwner(
         "peer",
         imported,
         [],
-        (route, payload, _context, signal, serviceOptions) => {
+        async (route, payload, _context, signal, serviceOptions) => {
           if (payload.length > MAX_PAYLOAD || (serviceOptions?.length ?? 0) > MAX_OPTIONS) {
-            return Promise.resolve(failure("RESOURCE_EXHAUSTED", "request too large"));
+            return failure("RESOURCE_EXHAUSTED", "request too large");
           }
-          if (closing) return Promise.resolve(failure("OWNER_UNAVAILABLE", "Gateway closed"));
-          if (pending.size >= 256)
-            return Promise.resolve(failure("CONCURRENCY_FULL", "Gateway busy"));
-          const id = nextId();
-          return new Promise<Result<Uint8Array>>((resolve) => {
-            const timeout = Math.min(2_147_483_647, (timeouts.get(route.name) ?? 30_000) + 1000);
-            const timer = setTimeout(() => {
-              pending.get(id)?.(failure("TIMEOUT", "remote handler timed out"));
-            }, timeout);
-            const abort = () => {
-              pending.get(id)?.(failure("CANCELLED", "RPC cancelled"));
-              if (role === "nsh") send(nextId(), { case: "invokeCancel", value: id });
-            };
-            pending.set(id, (result) => {
-              pending.delete(id);
-              clearTimeout(timer);
-              signal?.removeEventListener("abort", abort);
-              resolve(result);
-            });
-            signal?.addEventListener("abort", abort, { once: true });
-            send(id, { case: "invoke", value: { route, payload, serviceOptions } });
-          });
+          const timeout = methods.get(route.name)?.timeoutMs ?? 30_000;
+          const body = { case: "invoke" as const, value: { route, payload, serviceOptions } };
+          const outcome = await request(nextId(), body, timeout, signal);
+          if (outcome.case !== "data") invalid("expected unary response");
+          return success(outcome.value);
+        },
+        (route, payload, _context, options) => {
+          const method = methods.get(route.name);
+          if (!method?.streamPolicy) throw streamError("WRONG_METHOD_KIND", "expected stream");
+          return openRemote(
+            { nextId, send, request },
+            route,
+            payload,
+            checkedPolicy(method.streamPolicy),
+            options,
+          );
         },
       );
       if (role === "dial") endpoint.send(encode("", { case: "ready", value: { routes } }));
@@ -163,13 +183,40 @@ export async function openSession(
     }
   }
 
+  async function request(id: string, body: Body, timeoutMs: number, signal?: AbortSignal) {
+    if (closing) throw streamError("OWNER_UNAVAILABLE", "Gateway closed");
+    if (pending.size >= 256) throw streamError("CONCURRENCY_FULL", "Gateway busy");
+    if (signal?.aborted) throw streamError("CANCELLED", "RPC cancelled");
+    return new Promise<Outcome>((resolve, reject) => {
+      const cancel = (code: ErrorCode) => {
+        pending.get(id)?.({ code, message: "RPC interrupted" });
+        if (body?.case === "invoke") send(nextId(), { case: "invokeCancel", value: id });
+      };
+      const timer = setTimeout(() => cancel("TIMEOUT"), Math.min(2_147_483_647, timeoutMs + 1000));
+      const abort = () => cancel("CANCELLED");
+      pending.set(id, (result) => {
+        pending.delete(id);
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+        if ("code" in result) reject(new GatewayFailure(result));
+        else if (result.case === "error") {
+          reject(streamError(result.value.code as ErrorCode, result.value.message));
+        } else resolve(result);
+      });
+      signal?.addEventListener("abort", abort, { once: true });
+      send(id, body);
+    });
+  }
+
   function close() {
     if (closing) return closing;
     closing = endpoint.close();
-    for (const finish of pending.values()) finish(failure("OWNER_UNAVAILABLE", "Gateway closed"));
+    for (const finish of pending.values())
+      finish({ code: "OWNER_UNAVAILABLE", message: "Gateway closed" });
     pending.clear();
     remote.close();
     local.close();
+    producers.close();
     inbound.clear();
     return closing;
   }
@@ -195,20 +242,30 @@ export async function openSession(
       const finish = pending.get(id);
       if (!finish) return;
       const outcome = body.value.outcome;
-      if (outcome.case === "data") {
-        if (outcome.value.length > MAX_PAYLOAD) invalid("oversized reply");
-        finish(success(outcome.value));
-      } else if (outcome.case === "error") {
-        finish(failure(outcome.value.code as ErrorCode, outcome.value.message));
-      } else invalid("expected unary response");
+      if (outcome.case === "data" && outcome.value.length > MAX_PAYLOAD) invalid("oversized reply");
+      finish(outcome);
       return;
     }
-    if (role === "nsh" && body.case === "invokeCancel") {
+    if (inbound.has(id) || producers.has(id)) invalid("duplicate request");
+    if (streams && body.case === "streamOpen") {
+      void producers.open(id, body.value).catch(disconnect);
+      return;
+    }
+    if (streams && body.case === "streamNext") {
+      void producers.next(id, body.value).catch(disconnect);
+      return;
+    }
+    if (streams && body.case === "streamCancel") {
+      producers.cancel(body.value);
+      send(id, { case: "result", value: { outcome: { case: "ack", value: {} } } });
+      return;
+    }
+    if (body.case === "invokeCancel") {
       inbound.get(body.value)?.abort();
       send(id, { case: "result", value: { outcome: { case: "ack", value: {} } } });
       return;
     }
-    if (body.case !== "invoke" || !body.value.route || inbound.has(id)) {
+    if (body.case !== "invoke" || !body.value.route) {
       invalid("invalid Gateway invocation");
     }
     const { payload, serviceOptions, contextRef } = body.value;

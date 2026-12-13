@@ -101,7 +101,7 @@ async fn attach(
     services: Services,
     listener: bool,
 ) -> Result<Connection, GatewayError> {
-    let local = Local::new(services.handlers)?;
+    let local = Local::new(services.handlers, true)?;
     let manifest = local.manifest.clone();
     let mut generation = String::new();
     if listener {
@@ -122,15 +122,13 @@ async fn attach(
         _ => return Err(invalid("unexpected handshake frame")),
     };
     for (route, options) in services.required {
-        if route.kind != crate::MethodKind::Unary {
-            return Err(invalid("expected unary method"));
-        }
+        let kind = crate::framed::wire::kind(route.kind);
         let expected = crate::framed::wire::encode_route(route);
-        if !remote
-            .routes
-            .iter()
-            .any(|entry| entry.route.as_ref() == Some(&expected) && entry.options_schema == options)
-        {
+        if !remote.routes.iter().any(|entry| {
+            entry.kind() == kind
+                && entry.route.as_ref() == Some(&expected)
+                && entry.options_schema == options
+        }) {
             return Err(invalid("missing or incompatible method"));
         }
     }
@@ -230,6 +228,45 @@ mod tests {
             server.close();
             assert_eq!(pending.await.unwrap_err().code, ErrorCode::OwnerUnavailable);
             client.closed().await;
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn disconnect_releases_idle_remote_stream_without_a_pull() {
+        let (a, b) = UnixStream::pair().unwrap();
+        let route = Route {
+            name: "testing.Fixture.Watch".into(),
+            input: "testing.Envelope".into(),
+            output: "testing.Changed".into(),
+            kind: crate::MethodKind::ServerStreaming,
+            control_version: 3,
+            contract_version: 1,
+        };
+        let handler = InvokeRegistration::streaming(route.clone(), |_, _| async {
+            Ok(Box::pin(futures_util::stream::pending()) as crate::stream::ByteStream)
+        });
+        let services = |handlers| Services {
+            handlers,
+            required: vec![],
+            peer: CallContext::trusted("fixture"),
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            let (server, client) = tokio::try_join!(
+                accept(a, services(vec![handler])),
+                attach(b, services(vec![]), false),
+            )
+            .unwrap();
+            let stream = client.client().stream(&route, vec![]).await.unwrap();
+            let handle = stream.cancel_handle();
+            let mut terminal = handle.life.terminal.subscribe();
+            server.close();
+            drop(terminal.wait_for(Option::is_some).await.unwrap());
+            assert_eq!(
+                handle.next().await.unwrap_err().code,
+                ErrorCode::OwnerUnavailable
+            );
         })
         .await
         .unwrap();

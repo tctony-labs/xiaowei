@@ -62,7 +62,7 @@ async function listening(t, language, path, reject = false) {
 
 for (const listener of Object.keys(peers)) {
   for (const dialer of Object.keys(peers)) {
-    test(`UDS ${listener} listens, ${dialer} connects and answers nested calls`, {
+    test(`UDS ${listener} listens, ${dialer} connects and answers nested calls during pulls`, {
       timeout: 15000,
     }, async (t) => {
       const path = join(work, `${listener}-${dialer}`);
@@ -98,7 +98,7 @@ for (const language of Object.keys(peers)) {
   test(`UDS ${language} rejects incompatible handshakes and isolates bad calls`, {
     timeout: 15000,
   }, async (t) => {
-    for (const scenario of ["version", "missing", "schema", "options", "valid"]) {
+    for (const scenario of ["version", "missing", "schema", "options", "policy", "valid"]) {
       const path = join(work, `${language}-${scenario}`);
       const reject = scenario !== "valid";
       const server = await listening(t, language, path, reject);
@@ -111,12 +111,20 @@ for (const language of Object.keys(peers)) {
       assert.equal(hello.version, 1);
       assert.ok(hello.generation);
       const session = { generation: hello.generation, version: 1 };
-      const exported = hello.body.value.routes[0];
+      const exported = hello.body.value.routes.find((entry) => entry.route.name.endsWith(".Echo"));
       const route = { ...exported.route, name: "testing.PeerFixture.Echo" };
       const peer = { ...exported, route };
       if (scenario === "schema") route.output = "testing.Changed";
       if (scenario === "options") peer.optionsSchema = "testing.Envelope";
       const routes = scenario === "missing" ? [] : [peer];
+      if (scenario === "policy") {
+        const watch = hello.body.value.routes.find((r) => r.route.name.endsWith(".Watch"));
+        routes.push({
+          ...watch,
+          route: { ...watch.route, name: "testing.PeerFixture.Watch" },
+          streamPolicy: { ...watch.streamPolicy, maxChunkBytes: 0 },
+        });
+      }
       const ready = encode({
         ...session,
         version: scenario === "version" ? 2 : 1,
@@ -165,5 +173,113 @@ for (const language of Object.keys(peers)) {
       assert.equal((await incoming.next()).done, true);
       assert.deepEqual(await server.exit, [0, null]);
     }
+  });
+}
+
+for (const language of Object.keys(peers)) {
+  test(`UDS ${language} isolates cancellation during invoke, open and next`, {
+    timeout: 15000,
+  }, async (t) => {
+    const path = join(work, `${language}-cancel`);
+    const server = await listening(t, language, path);
+    const socket = createConnection(path);
+    t.after(() => socket.destroy());
+    const reader = read(socket);
+    const receive = async () => (await reader.next()).value;
+    const { generation, body } = await receive();
+    const entries = body.value.routes;
+    const echo = entries.find((entry) => entry.route.name.endsWith(".Echo"));
+    const watch = entries.find((entry) => entry.route.name.endsWith(".Watch"));
+    assert.ok(watch?.streamPolicy);
+    let seq = 0;
+    function send(op, value, id = `d:${++seq}`) {
+      socket.write(encode({ version: 1, generation, id, body: { case: op, value } }));
+      return id;
+    }
+    const peer = { ...echo, route: { ...echo.route, name: "testing.PeerFixture.Echo" } };
+    send("ready", { routes: [peer] }, "");
+    async function reply(id, kind, code) {
+      const frame = await receive();
+      assert.equal(frame.id, id);
+      const { outcome } = frame.body.value;
+      assert.equal(outcome.case, kind);
+      if (code) assert.equal(outcome.value.code, code);
+      return outcome.value;
+    }
+    const open = () => send("streamOpen", { route: watch.route });
+    const survivor = open();
+    assert.deepEqual(await reply(survivor, "opened"), watch.streamPolicy);
+    for (const phase of ["invoke", "open", "next"]) {
+      let target;
+      let request;
+      if (phase === "invoke") {
+        target = request = send("invoke", { route: echo.route });
+      } else if (phase === "open") {
+        target = request = send("streamOpen", {
+          route: watch.route,
+          payload: Uint8Array.of(16, 3),
+        });
+      } else {
+        target = open();
+        await reply(target, "opened");
+        request = send("streamNext", target);
+      }
+      // The provider is waiting for this callback. Leave it unanswered until cancelled.
+      const callback = await receive();
+      assert.equal(callback.body.case, "invoke");
+      if (phase === "next") {
+        await reply(send("streamNext", target), "error", "CONFLICT");
+      }
+      const op = phase === "invoke" ? "invokeCancel" : "streamCancel";
+      const cancellation = send(op, target);
+      const expected = new Map([
+        [request, "error"],
+        [cancellation, "ack"],
+      ]);
+      let nestedCancelled = false;
+      while (expected.size || !nestedCancelled) {
+        const response = await receive();
+        if (response.body.case === "invokeCancel") {
+          assert.equal(response.body.value, callback.id);
+          nestedCancelled = true;
+          send("result", { outcome: { case: "ack", value: {} } }, response.id);
+          continue;
+        }
+        assert.equal(response.body.case, "result");
+        const { outcome } = response.body.value;
+        assert.equal(outcome.case, expected.get(response.id));
+        if (outcome.case === "error") assert.equal(outcome.value.code, "CANCELLED");
+        assert.ok(expected.delete(response.id));
+      }
+      send("result", { outcome: { case: "data", value: new Uint8Array() } }, callback.id);
+      await reply(send(op, target), "ack");
+      if (phase !== "invoke") {
+        await reply(send("streamNext", target), "error", "NOT_FOUND");
+      }
+    }
+    const pending = send("streamNext", survivor);
+    const callback = await receive();
+    assert.equal(callback.body.case, "invoke");
+    send("result", { outcome: { case: "data", value: new Uint8Array() } }, callback.id);
+    assert.equal((await reply(pending, "data")).length, 0);
+    const limit = Math.min(watch.streamPolicy.maxOwnerStreams, watch.streamPolicy.maxCallerStreams);
+    const remaining = [];
+    for (let i = 1; i < limit; i++) {
+      const stream = open();
+      await reply(stream, "opened");
+      remaining.push(stream);
+    }
+    await reply(open(), "error", "RESOURCE_EXHAUSTED");
+    for (const stream of remaining) await reply(send("streamCancel", stream), "ack");
+    await reply(send("streamCancel", survivor), "ack");
+
+    // A second operation must not reuse a pending pull's request ID.
+    const last = open();
+    await reply(last, "opened");
+    const pull = send("streamNext", last);
+    assert.equal((await receive()).body.case, "invoke");
+    send("streamCancel", last, pull);
+    assert.equal((await reader.next()).done, true);
+    assert.deepEqual(await server.exit, [0, null]);
   });
 }

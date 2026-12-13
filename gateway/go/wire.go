@@ -1,4 +1,4 @@
-// Package gateway connects local unary handlers over a full-duplex Unix socket.
+// Package gateway connects local handlers over a full-duplex Unix socket.
 package gateway
 
 import (
@@ -9,9 +9,12 @@ import (
 
 	pb "github.com/tctony-labs/xiaowei/contracts/out/proto-gateway-go/gen/gateway"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 const (
+	unary      = pb.MethodKind_METHOD_KIND_UNARY
+	streaming  = pb.MethodKind_METHOD_KIND_SERVER_STREAMING
 	maxFrame   = 9 << 20
 	maxPayload = 8 << 20
 	maxOptions = 64 << 10
@@ -78,12 +81,12 @@ func validRoute(route *pb.Route) bool {
 
 func validate(m *pb.Manifest) (map[string]*pb.RouteRegistration, error) {
 	if m == nil || len(m.Events) != 0 {
-		return nil, invalid("expected unary manifest")
+		return nil, invalid("expected method manifest")
 	}
 	routes := make(map[string]*pb.RouteRegistration)
 	for _, entry := range m.Routes {
 		if entry == nil || !validRoute(entry.Route) || routes[entry.Route.Name] != nil ||
-			entry.Kind != pb.MethodKind_METHOD_KIND_UNARY || entry.StreamPolicy != nil ||
+			!validKind(entry) ||
 			entry.TimeoutMs == 0 || entry.MaxConcurrency == 0 ||
 			(entry.OptionsSchema != nil && !validName(*entry.OptionsSchema)) {
 			return nil, invalid("invalid or duplicate registration")
@@ -93,14 +96,28 @@ func validate(m *pb.Manifest) (map[string]*pb.RouteRegistration, error) {
 	return routes, nil
 }
 
+func validKind(entry *pb.RouteRegistration) bool {
+	switch entry.Kind {
+	case unary:
+		return entry.StreamPolicy == nil
+	case streaming:
+		return entry.OptionsSchema == nil && validPolicy(entry.StreamPolicy)
+	default:
+		return false
+	}
+}
+
 func compatible(actual, expected *pb.Route) bool {
 	return validRoute(expected) && actual.Name == expected.Name &&
 		actual.Input == expected.Input && actual.Output == expected.Output
 }
 
-func checkCall(entry *pb.RouteRegistration, call *pb.Call) error {
+func checkCall(entry *pb.RouteRegistration, call *pb.Call, kind pb.MethodKind) error {
 	if entry == nil {
 		return &Error{"UNKNOWN_ROUTE", "route not registered"}
+	}
+	if entry.Kind != kind {
+		return &Error{"WRONG_METHOD_KIND", "unexpected method kind"}
 	}
 	if !compatible(entry.Route, call.Route) {
 		return invalid("route mismatch")
@@ -131,4 +148,12 @@ func outcome(data []byte, err error) *pb.Result {
 	return &pb.Result{Outcome: &pb.Result_Error{Error: &pb.Failure{
 		Code: failure.Code, Message: failure.Message,
 	}}}
+}
+
+func ack() *pb.Result {
+	return &pb.Result{Outcome: &pb.Result_Ack{Ack: &emptypb.Empty{}}}
+}
+
+func done() *pb.Result {
+	return &pb.Result{Outcome: &pb.Result_Done{Done: &emptypb.Empty{}}}
 }

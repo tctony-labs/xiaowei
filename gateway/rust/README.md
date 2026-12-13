@@ -36,6 +36,8 @@ remote transport 替换时先使旧 delivery 闭包失效，再重建 persistent
 
 保留 `Connection` 并通过 `client()` 发起调用，handler 内可使用注入的 client 反向调用。等待 `closed()` 可感知断线。`close()` 或释放 Connection 会结束连接。参考[跨进程示例](examples/uds_fixture.rs)。
 
+通过流式方法的 `handler` 注册按需产生数据的源，用 `stream` 打开响应流。读取使用 `StreamExt::next`。取消 RPC、丢弃正在开流的 future 或提前释放响应流，都会通知对端停止对应操作。即使调用方没有继续读取，连接关闭也会释放空闲流。
+
 ## NSH 通信接入与关闭
 
 开启 `nsh` feature，在 Tokio runtime 内调用 [`nsh::Endpoint::open`](src/framed/mod.rs)，传入 TS 的 hello 和本地一元 handler。两端在 hello／ready 交换服务清单。该适配器只用于同一 App 内相互信任的 JS 和 Rust 代码，调用身份由宿主设置。NSH 框架绑定留在[移动宿主](../../mobile/rust/src/lib.rs)。
