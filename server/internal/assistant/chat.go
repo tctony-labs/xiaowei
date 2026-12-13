@@ -154,8 +154,8 @@ func (c *connection) watchRun(
 	emptyFailures := 0
 
 	for {
-		finished, progressed, err := waitRunCompletion(life, events, runID)
-		events.Cancel()
+		finished, progressed, err := c.observeRun(life, events, sessionID, runID)
+		events = nil
 		if finished {
 			return
 		}
@@ -192,24 +192,6 @@ func (c *connection) watchRun(
 			"run_id", runID,
 			"error", err,
 		)
-		next, err := c.observe(life, life, sessionID)
-		if err != nil {
-			if c.closed() {
-				return
-			}
-			slog.Warn(
-				"Agent run resubscription failed; revoking model access",
-				"session_id", sessionID,
-				"run_id", runID,
-				"error", err,
-			)
-			return
-		}
-		if !runInProgress(next.Snapshot, runID) {
-			next.Cancel()
-			return
-		}
-		events = next
 	}
 }
 
@@ -222,9 +204,23 @@ func (c *connection) closed() bool {
 	}
 }
 
-func waitRunCompletion(
-	ctx context.Context, events *Events, runID string,
+// Only the first subscription predates StartRun. On retries the snapshot can
+// already show completion, and a failed open or snapshot counts as no progress.
+func (c *connection) observeRun(
+	ctx context.Context, events *Events, sessionID, runID string,
 ) (finished, progressed bool, err error) {
+	if events == nil {
+		events, err = c.observe(ctx, ctx, sessionID)
+		if err != nil {
+			return false, false, err
+		}
+		if !runInProgress(events.Snapshot, runID) {
+			events.Cancel()
+			return true, false, nil
+		}
+	}
+	defer events.Cancel()
+
 	for {
 		event, err := events.Next(ctx)
 		if err != nil {

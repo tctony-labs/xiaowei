@@ -577,6 +577,19 @@ func TestStartCancellationAfterSubmissionKeepsGrant(t *testing.T) {
 }
 
 func TestRunObservationResubscribesOnLag(t *testing.T) {
+	t.Run("immediate recovery", func(t *testing.T) {
+		testRunObservationLag(t, 0)
+	})
+	t.Run("first snapshot fails", func(t *testing.T) {
+		testRunObservationLag(t, 1)
+	})
+	t.Run("retry limit", func(t *testing.T) {
+		testRunObservationLag(t, 2)
+	})
+}
+
+func testRunObservationLag(t *testing.T, failedResubscriptions int) {
+	t.Helper()
 	var mu sync.Mutex
 	subCalls := 0
 	var runRef []byte
@@ -607,6 +620,9 @@ func TestRunObservationResubscribesOnLag(t *testing.T) {
 			callNum := subCalls
 			mu.Unlock()
 
+			if callNum == 3 && failedResubscriptions == 2 {
+				return nil, &gw.Error{Code: "RESOURCE_EXHAUSTED", Message: "stream limit"}
+			}
 			sentReady := false
 			sentComplete := false
 			return func(ctx context.Context) ([]byte, error) {
@@ -614,6 +630,12 @@ func TestRunObservationResubscribesOnLag(t *testing.T) {
 					sentReady = true
 					if callNum == 1 {
 						return snapshotEvent(req.SessionId)
+					}
+					if callNum == 2 && failedResubscriptions > 0 {
+						return nil, &gw.Error{
+							Code:    "RESOURCE_EXHAUSTED",
+							Message: "subscriber lagged before snapshot",
+						}
 					}
 					close(resubscribed)
 					return snapshotEvent(req.SessionId, &agent.AgentRun{
@@ -664,6 +686,17 @@ func TestRunObservationResubscribesOnLag(t *testing.T) {
 	}
 
 	close(triggerLag)
+	if failedResubscriptions == 2 {
+		// The initial lag and both failed resubscriptions share one retry budget.
+		waitGrantRevoked(t, ctx, peer, generateRoute, ref)
+		mu.Lock()
+		defer mu.Unlock()
+		if subCalls != 3 {
+			t.Fatalf("expected 3 subscription attempts, got %d", subCalls)
+		}
+		return
+	}
+
 	select {
 	case <-resubscribed:
 	case <-ctx.Done():
