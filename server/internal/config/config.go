@@ -18,6 +18,7 @@ import (
 )
 
 type Config struct {
+	MCP            MCP            `yaml:"mcp"`
 	LLM            *LLM           `yaml:"llm"`
 	Server         Server         `yaml:"server"`
 	Database       Database       `yaml:"database"`
@@ -125,14 +126,21 @@ func Load(path string) (Config, error) {
 	if err := applyOverrides(&cfg, fileEnv); err != nil {
 		return Config{}, err
 	}
+	credential := func(name, fallback string) string {
+		key, ok := os.LookupEnv(name)
+		if !ok {
+			key = fileEnv[name]
+		}
+		if strings.TrimSpace(key) == "" {
+			return fallback
+		}
+		return key
+	}
+	if err := cfg.MCP.resolve(credential); err != nil {
+		return Config{}, err
+	}
 	if cfg.LLM != nil {
-		key := fileEnv[cfg.LLM.EnvKey]
-		if value, ok := os.LookupEnv(cfg.LLM.EnvKey); ok {
-			key = value
-		}
-		if strings.TrimSpace(key) != "" {
-			cfg.LLM.APIKey = key
-		}
+		cfg.LLM.APIKey = credential(cfg.LLM.EnvKey, cfg.LLM.APIKey)
 		if err := cfg.LLM.validate(); err != nil {
 			return Config{}, err
 		}

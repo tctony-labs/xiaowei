@@ -58,3 +58,8 @@ pub mod xiaowei_agent_agent_service {
     pub const SET_SESSION_RETENTION_POLICY: xw_gateway::binding::Method<proto_agent_rs::xiaowei::agent::SetSessionRetentionPolicyRequest, proto_agent_rs::xiaowei::agent::SessionRetentionPolicy> =
         xw_gateway::binding::Method::new("xiaowei.agent.Agent.SetSessionRetentionPolicy", xw_gateway::MethodKind::Unary);
 }
+#[rustfmt::skip]
+pub mod xiaowei_agenthost_mcp_service {
+    pub const GET_SERVERS: xw_gateway::binding::Method<(), proto_agent_rs::xiaowei::agenthost::GetServersResponse> =
+        xw_gateway::binding::Method::new("xiaowei.agenthost.Mcp.GetServers", xw_gateway::MethodKind::Unary);
+}

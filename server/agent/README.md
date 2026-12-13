@@ -4,7 +4,7 @@
 
 本地运行使用 [`just server`](../README.md#本地开发)，启动器自动分配 socket。单独启动 Go 时，只有在配置 `server.agent_socket` 或 `XIAOWEI_SERVER__AGENT_SOCKET` 时才监听。路径必须为绝对路径，父目录由宿主提前创建，只允许两个服务访问。Rust 从进程环境读取 `XIAOWEI_AGENT_SOCKET`，默认连接 `/run/xiaowei/gateway.sock`。Go 只接纳一个活跃连接，Rust 断开后退避重连。每条连接拥有独立的内存会话，断开后未完成请求不重放。
 
-生产使用[独立镜像与 Compose](../docs/deployment.md#单独更新-agent)。容器内的 `XIAOWEI_AGENT_READY_FILE` 指向私有 tmpfs，握手成功后创建标记，连接关闭时删除。`--healthcheck` 只检查该标记，不连接业务 socket。本地开发无需设置。
+生产使用[独立镜像与 Compose](../docs/deployment.md#单独更新-agent)。容器内的 `XIAOWEI_AGENT_READY_FILE` 指向私有 tmpfs，握手并加载 MCP 配置后创建标记，连接关闭时删除。`--healthcheck` 只检查该标记，不连接业务 socket，也不要求所有外部服务在线。本地开发无需设置。
 
 断开后，Agent 等待 100 毫秒再连接。每次失败后等待时间翻倍，最多 5 秒。短暂重启只记录断开和连接成功。断开 5 秒后若仍无法连接 socket，下一次失败会记录原因和重试间隔，此后每 30 秒最多提醒一次。首次启动就无法连接时立即提醒。握手超时和协议错误单独记录。
 
@@ -52,9 +52,28 @@ Go 的 [assistant](../internal/assistant/chat.go) 提供创建、观察、发送
 
 例如发送「请用 WebFetch 读取 https://example.com/ 并给出英文标题」。服务端与桌面端共用 `WebFetch::new()`，使用运行环境的 DNS 和默认 HTTPS 客户端设置，允许访问网络可达的内网地址和自定义端口，仍校验 TLS 证书。生产容器使用[独立网络](../docs/deployment.md#上海部署目录)。
 
+## 共享 MCP
+
+在 Go 的 `server.yaml` 中启用顶层 `mcp.servers`，见[本地模板](../config/server.example.yaml)和[部署模板](../deploy/server.example.yaml)。省略或配置空列表时不连接外部 MCP。**所有已登录用户共享同一组服务和凭据，均可调用服务开放的工具，包括写操作。** 请只配置允许所有账号使用的权限。每个会话仍须独立通过 ToolSearch 加载工具声明。
+
+每个服务需要唯一的 `id` 和 Rust Agent 可达的 Streamable HTTP `url`。ID 为 1–24 个 ASCII 字母、数字、下划线或连字符，不能含 `__`。单次操作的 `timeout` 默认 `30s`，须为正的整毫秒数。匿名服务可省略凭据。需要认证时，`bearer_token` 填原始令牌，或用 `env_key` 指定变量名。Go 优先查进程环境，变量不存在时查同目录的 `.env`，取不到非空值时回退到 `bearer_token`。指定了 `env_key` 却没有可用令牌会导致配置检查失败。
+
+Rust 在每次 UDS 建连时通过私有的 [Mcp.GetServers](../../contracts/proto/xiaowei/agenthost/mcp.proto) 读取一次快照，使用[共享 MCP 客户端](../../crates/xw-agent-tools-mcp/README.md)连接服务。首次发现工具最多等待 1 秒，尚未就绪的服务在后台继续连接，失败时自动重试。Go 不向 App 或模型传递连接配置。修改服务列表或凭据后重启 Go，Rust 会自动重连，原内存会话随连接断开而丢失。
+
 ## 验证
 
 仓库根目录的 `just test` 包含 Go 与 Rust 的联调测试，默认使用独立临时 socket 和测试模型，无需数据库或模型凭据。设置[测试数据库](../README.md#测试与构建)后，额外验证登录、认证对话、断线恢复和账号隔离，模型请求只访问本地测试服务。
+
+`TestSharedMCPAcrossAccounts` 和 `TestMCPFailureAndGoRestart` 使用本地模拟 HTTP 服务验证跨账号共享、按会话发现、服务故障时继续对话和重连后更新配置。
+
+### 真实 MCP 验收
+
+1. 在 `server/config/server.yaml` 中配置支持工具调用的主模型和[共享 MCP](#共享-mcp)。`mcp.servers` 是对象数组，需在 YAML 中维护，凭据可以通过 `env_key` 引用。建议先用只读凭据。
+2. 在仓库根目录执行 `just server`。若已启动，在同一终端按 `r` 重启 Go。启动日志中 `MCP server=<id> status=Ready` 表示已获取工具目录。`Connecting` 表示首次等待结束时仍在连接。
+3. 使用 App 登录本地服务，分别询问 Home Assistant 中已知传感器的读数和 Tesla 当前电量。确认回答与各自服务的数据一致，并通过服务端调用记录核对确实调用了对应的查询工具。
+4. 换另一个账号重复查询，确认也能使用同一组服务，并且看不到前一个账号的对话。
+
+### 真实模型与内置工具验收
 
 需要实测时，将 `XIAOWEI_TEST_LLM_CONFIG` 指向包含 `llm` 的完整 Go 配置文件。以下命令通过私有 socket 启动独立的 Rust Agent，向配置的供应商发送两轮测试消息，可能产生费用。
 

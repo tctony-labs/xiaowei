@@ -109,7 +109,7 @@ func serve(ctx context.Context, configPath string) error {
 		if err != nil {
 			return err
 		}
-		agent, err := assistant.Listen(cfg.Server.AgentSocket, model)
+		agent, err := assistant.Listen(cfg.Server.AgentSocket, model, cfg.MCP.Servers...)
 		if err != nil {
 			return fmt.Errorf("listen for Agent: %w", err)
 		}

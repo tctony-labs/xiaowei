@@ -15,6 +15,7 @@ import (
 	pb "github.com/tctony-labs/xiaowei/contracts/out/proto-gateway-go/gen/gateway"
 	agent "github.com/tctony-labs/xiaowei/contracts/out/proto-server-go/gen/xiaowei"
 	gw "github.com/tctony-labs/xiaowei/gateway/go"
+	"github.com/tctony-labs/xiaowei/server/internal/config"
 	"github.com/tctony-labs/xiaowei/server/internal/llm"
 	"google.golang.org/protobuf/proto"
 )
@@ -22,6 +23,7 @@ import (
 type Server struct {
 	listener *net.UnixListener
 	model    llm.Model
+	mcp      gw.Method
 	cancel   context.CancelFunc
 	done     chan struct{}
 	mu       sync.Mutex
@@ -66,14 +68,15 @@ func listenSocket(path string) (*net.UnixListener, error) {
 	return gw.Listen(path)
 }
 
-func Listen(path string, model llm.Model) (*Server, error) {
+func Listen(path string, model llm.Model, servers ...config.MCPServer) (*Server, error) {
 	listener, err := listenSocket(path)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
-		listener: listener, cancel: cancel, done: make(chan struct{}), model: model,
+		listener: listener, cancel: cancel, done: make(chan struct{}),
+		model: model, mcp: mcpMethod(servers),
 	}
 	go s.accept(ctx)
 	return s, nil
@@ -116,7 +119,7 @@ func (s *Server) accept(ctx context.Context) {
 		}
 		handshake, cancel := context.WithTimeout(ctx, 5*time.Second)
 		peer, err := gw.Accept(handshake, socket, gw.Services{
-			Exports: c.models.Methods(),
+			Exports: append(c.models.Methods(), s.mcp),
 			Required: []gw.Requirement{
 				{Route: c.create},
 				{Route: c.subscribe, Kind: pb.MethodKind_METHOD_KIND_SERVER_STREAMING},

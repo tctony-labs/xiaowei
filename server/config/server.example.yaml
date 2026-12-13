@@ -20,6 +20,14 @@ server:
 #     incremental_tools: true  # Responses / Messages
 #     allowed_tools: true      # Responses / Chat Completions
 
+# Optional Streamable HTTP servers. All signed-in users can call all tools, including writes.
+# mcp:
+#   servers:
+#     - id: home
+#       url: https://example.com/mcp
+#       env_key: HOME_MCP_TOKEN
+#       timeout: 30s
+
 database:
   host: "127.0.0.1"
   port: 5432

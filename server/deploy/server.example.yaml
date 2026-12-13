@@ -29,3 +29,11 @@ auth:
 #   compat:  # Optional overrides for compatible endpoints
 #     incremental_tools: true  # Responses / Messages
 #     allowed_tools: true      # Responses / Chat Completions
+
+# Optional Streamable HTTP servers. All signed-in users can call all tools, including writes.
+# mcp:
+#   servers:
+#     - id: home
+#       url: https://example.com/mcp
+#       bearer_token: ""  # Fill in for authenticated services, or use env_key.
+#       timeout: 30s

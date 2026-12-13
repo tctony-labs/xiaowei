@@ -9,6 +9,7 @@ pub const MODULES: &[BindingModule] = &[
         name: "server/agent",
         services: &[
             "xiaowei.agent.Agent",
+            "xiaowei.agenthost.Mcp",
         ],
     },
     BindingModule {

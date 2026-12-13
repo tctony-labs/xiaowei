@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use tokio::time::sleep;
+use tokio::{sync::watch, time::sleep};
 use xw_agent_runtime::{
     CancellationToken,
     tools::{AgentTool, DeferredToolSource},
@@ -28,12 +28,12 @@ pub enum Status {
 
 #[derive(Default)]
 struct Catalog {
-    status: Status,
     tools: BTreeMap<String, Arc<McpTool>>,
 }
 
 struct Server {
     config: ServerConfig,
+    status: watch::Receiver<Status>,
     stop: CancellationToken,
     catalog: Arc<RwLock<Catalog>>,
 }
@@ -67,9 +67,16 @@ impl Manager {
             servers.entry(id).or_insert_with(|| {
                 let stop = CancellationToken::new();
                 let catalog = Arc::new(RwLock::new(Catalog::default()));
-                runtime.spawn(maintain(config.clone(), catalog.clone(), stop.clone()));
+                let (updates, status) = watch::channel(Status::Connecting);
+                runtime.spawn(maintain(
+                    config.clone(),
+                    catalog.clone(),
+                    stop.clone(),
+                    updates,
+                ));
                 Server {
                     config,
+                    status,
                     catalog,
                     stop,
                 }
@@ -80,7 +87,21 @@ impl Manager {
 
     pub fn status(&self, id: &str) -> Option<Status> {
         let servers = self.servers.read().unwrap();
-        Some(servers.get(id)?.catalog.read().unwrap().status)
+        Some(*servers.get(id)?.status.borrow())
+    }
+
+    /// Wait for the first success or failure of each server in the current snapshot.
+    pub async fn wait_for_initial(&self) {
+        let receivers: Vec<_> = self
+            .servers
+            .read()
+            .unwrap()
+            .values()
+            .map(|server| server.status.clone())
+            .collect();
+        for mut status in receivers {
+            let _ = status.wait_for(|s| *s != Status::Connecting).await;
+        }
     }
 }
 
@@ -97,26 +118,26 @@ impl DeferredToolSource for Manager {
     }
 }
 
-async fn maintain(config: ServerConfig, catalog: Arc<RwLock<Catalog>>, stop: CancellationToken) {
+async fn maintain(
+    config: ServerConfig,
+    catalog: Arc<RwLock<Catalog>>,
+    stop: CancellationToken,
+    updates: watch::Sender<Status>,
+) {
     let mut delay = Duration::from_secs(1);
     loop {
         let status = tokio::select! {
             biased;
             _ = stop.cancelled() => return,
-            Err(status) = connected(&config, &catalog, &stop) => status,
+            Err(status) = connected(&config, &catalog, &stop, &updates) => status,
         };
-        {
-            let mut current = catalog.write().unwrap();
-            if current.status == Status::Ready {
-                delay = Duration::from_secs(1);
-            }
-            if current.status != status {
-                log::warn!("MCP server={} status={status:?}", config.id);
-            }
-            *current = Catalog {
-                status,
-                ..Default::default()
-            };
+        catalog.write().unwrap().tools.clear();
+        let previous = updates.send_replace(status);
+        if previous == Status::Ready {
+            delay = Duration::from_secs(1);
+        }
+        if previous != status {
+            log::warn!("MCP server={} status={status:?}", config.id);
         }
         tokio::select! {
             _ = stop.cancelled() => return,
@@ -130,6 +151,7 @@ async fn connected(
     config: &ServerConfig,
     catalog: &RwLock<Catalog>,
     stop: &CancellationToken,
+    updates: &watch::Sender<Status>,
 ) -> Result<(), Status> {
     let service = client::connect(config).await?;
     let changed = service.service().0.clone();
@@ -167,10 +189,8 @@ async fn connected(
                 }
             }
             log::info!("MCP server={} ready tools={}", config.id, tools.len());
-            *current = Catalog {
-                status: Status::Ready,
-                tools,
-            };
+            current.tools = tools;
+            updates.send_replace(Status::Ready);
         }
         tokio::select! {
             _ = changed.notified() => {}

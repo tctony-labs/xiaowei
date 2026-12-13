@@ -37,6 +37,7 @@ flowchart LR
     Compose --> Server
     Server <-->|Gateway UDS| Agent["Rust Agent"]
     Agent -->|WebFetch| Web["HTTPS 网页"]
+    Agent -->|Streamable HTTP| MCP["共享 MCP 服务"]
     Compose --> Agent
     Server --> DB["私有网络 / PostgreSQL"]
 ```
@@ -101,6 +102,8 @@ docker compose --project-name xiaowei --file compose.yaml ps
 PostgreSQL 不发布宿主机端口。服务端只发布 `127.0.0.1:10001`，可通过 `services.server.ports` 修改宿主机端口；容器内部固定为 10001。服务端镜像使用 UID 65532，根文件系统只读，移除 Linux capabilities。数据库文件保存在上述 bind 目录，不随容器重建删除；不能删除 data/ 或把 PostgreSQL 主版本升级当作普通应用升级。
 
 Go 监听 `/run/xiaowei/gateway.sock`。独立的 gateway 卷使用 tmpfs，权限为 0700，两端使用 UID 65532。Agent 只读挂载该目录，只加入独立的 `agent_egress` 桥接网络，不发布端口，不加入 Go 与数据库所在的网络，也不挂载 Go 配置、密钥或数据库。[WebFetch](../agent/README.md#webfetch) 可以请求容器网络可达的内网 HTTPS 服务。Go 非正常退出后再次启动会检查同名 socket，仅在连接被拒绝时清理失效节点。
+
+首次升级到支持[共享 MCP](../agent/README.md#共享-mcp) 的 Agent 时，选择 `both` 或先升级 Go。即使未配置 MCP，新 Agent 也需要 Go 提供 `Mcp.GetServers`。Go 通过私有 socket 传递服务地址及对应的 Bearer 令牌。启用前确认 Agent 容器能访问目标地址，并确认所有账号都可以使用该令牌的完整工具权限。
 
 Docker JSON 日志每个服务保留 3 个、每个最大 10 MiB。Nginx 模板将日志放在 logs/，日志轮转模板每天轮转并保留 14 份；访问日志不记录 URL、query、请求体或认证头。反代错误日志仍是 Nginx 的标准诊断格式。
 

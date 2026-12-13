@@ -1,13 +1,20 @@
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use futures_util::stream;
 use tokio::sync::OnceCell;
 use xw_agent::protocol::agent_user_input::Content;
 use xw_agent::{AgentError, AgentHost, AgentService, InputSource, SourceKind, ToolRegistration};
+use xw_agent_tools_mcp::Manager;
 use xw_agent_tools_web::WebFetch;
 use xw_gateway::{CallContext, Client, ErrorCode, GatewayError, uds};
 
-use crate::{gateway_binding::xiaowei_agent_agent_service as api, host::Host};
+use crate::{
+    gateway_binding::{
+        xiaowei_agent_agent_service as api, xiaowei_agenthost_mcp_service::GET_SERVERS,
+    },
+    host::Host,
+    mcp,
+};
 
 fn failure(error: AgentError) -> GatewayError {
     let code = match error {
@@ -36,7 +43,7 @@ fn current(service: &OnceCell<AgentService>) -> Result<&AgentService, GatewayErr
         .ok_or_else(|| GatewayError::new(ErrorCode::NotFound, "session missing"))
 }
 
-// Model configuration and the tool set stay fixed for this UDS connection.
+// Model configuration stays fixed for this UDS connection.
 async fn initialize(client: &Client) -> Result<AgentService, GatewayError> {
     let host = Arc::new(Host::new(client));
     let auxiliary = host
@@ -57,13 +64,22 @@ async fn initialize(client: &Client) -> Result<AgentService, GatewayError> {
     Ok(service)
 }
 
-pub fn services() -> uds::Services {
+pub async fn connect(path: &Path) -> Result<uds::Connection, GatewayError> {
+    let catalog = Arc::new(OnceCell::new());
+    let connection = uds::connect(path, services(catalog.clone())).await?;
+    let client = connection.client();
+    catalog.get_or_try_init(|| mcp::load(&client)).await?;
+    Ok(connection)
+}
+
+fn services(catalog: Arc<OnceCell<Option<Arc<Manager>>>>) -> uds::Services {
     let service = Arc::new(OnceCell::new());
     let start = service.clone();
     let interrupt = service.clone();
     let subscribe = service.clone();
     let create = api::CREATE_SESSION.handler(move |request, client| {
         let service = service.clone();
+        let catalog = catalog.clone();
         async move {
             if request.cwd.is_some() {
                 return Err(GatewayError::new(
@@ -72,10 +88,22 @@ pub fn services() -> uds::Services {
                 ));
             }
             let agent = service.get_or_try_init(|| initialize(&client)).await?;
-            agent
+            // CreateSession may race with startup immediately after the UDS handshake.
+            let mcp = catalog.get_or_try_init(|| mcp::load(&client)).await?;
+            let response = agent
                 .create_session_with_source(request, source())
                 .await
-                .map_err(failure)
+                .map_err(failure)?;
+            if let (Some(manager), Some(session)) = (mcp, &response.session) {
+                let id = session
+                    .session_id
+                    .parse()
+                    .map_err(|_| failure(AgentError::Internal))?;
+                agent
+                    .set_session_tool_source(id, Some(manager.clone()))
+                    .map_err(failure)?;
+            }
+            Ok(response)
         }
     });
     let start = api::START_RUN.handler(move |request, client| {
@@ -132,6 +160,7 @@ pub fn services() -> uds::Services {
     uds::Services {
         handlers,
         required: vec![
+            (GET_SERVERS.route(), None),
             (xw_agent_llm::GET_MODEL_INFO.route(), None),
             (xw_agent_llm::GENERATE.route(), None),
         ],
