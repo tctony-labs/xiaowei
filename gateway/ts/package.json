@@ -19,6 +19,11 @@
       "source": "./src/core/protocol.ts",
       "import": "./dist/core/protocol.js"
     },
+    "./uds": {
+      "types": "./src/uds/index.ts",
+      "source": "./src/uds/index.ts",
+      "import": "./dist/uds/index.js"
+    },
     "./nsh": "./src/nsh/index.ts",
     "./rust-napi": {
       "types": "./src/main/rust-napi.ts",

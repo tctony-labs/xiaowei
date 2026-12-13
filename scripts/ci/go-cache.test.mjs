@@ -22,6 +22,9 @@ function fixture(context) {
   mkdirSync(workspace);
   const inputs = {
     "server/go.mod": "module example/server\n\ngo 1.26.0\n\ntoolchain go1.26.5\n",
+    "gateway/go/go.mod": "module example/transport\n\ngo 1.26.0\n",
+    "gateway/go/go.sum": "// transport dependencies\n",
+    "gateway/go/uds.go": "package gateway\n",
     "server/go.sum": "// server dependencies\n",
     "server/main.go": "package main\n\nfunc main() {}\n",
     "server/internal/db/migrations/first.sql": "SELECT 1;\n",
@@ -102,6 +105,8 @@ test("Go dependency changes rotate module and build snapshots", (context) => {
     "server/go.sum",
     "contracts/out/proto-server-go/go.mod",
     "contracts/out/proto-server-go/go.sum",
+    "gateway/go/go.mod",
+    "gateway/go/go.sum",
     "contracts/out/proto-gateway-go/go.mod",
     "contracts/out/proto-gateway-go/go.sum",
   ]) {
@@ -122,6 +127,7 @@ test("Go sources, SQL migrations and CI logic rotate only the build snapshot", (
   const inputs = [
     "server/main.go",
     "contracts/out/proto-server-go/codec.go",
+    "gateway/go/uds.go",
     "contracts/out/proto-gateway-go/gen/gateway/protocol.pb.go",
     "server/internal/db/migrations/first.sql",
     ".github/workflows/test.yml",

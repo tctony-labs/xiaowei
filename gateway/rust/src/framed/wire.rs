@@ -6,11 +6,11 @@ use serde::Deserialize;
 use crate::protocol::{Manifest, WireResult};
 use crate::{ErrorCode, GatewayError, MethodKind, Route};
 
-pub(super) fn invalid(reason: &str) -> GatewayError {
+pub(crate) fn invalid(reason: &str) -> GatewayError {
     GatewayError::new(ErrorCode::Incompatible, reason)
 }
 
-pub(super) fn route(value: Option<pb::Route>) -> Result<Route, GatewayError> {
+pub(crate) fn route(value: Option<pb::Route>) -> Result<Route, GatewayError> {
     let value = value.ok_or_else(|| invalid("missing Gateway route"))?;
     let route = Route {
         name: value.name,
@@ -24,7 +24,7 @@ pub(super) fn route(value: Option<pb::Route>) -> Result<Route, GatewayError> {
     Ok(route)
 }
 
-pub(super) fn encode_route(route: Route) -> pb::Route {
+pub(crate) fn encode_route(route: Route) -> pb::Route {
     pb::Route {
         name: route.name,
         control_version: route.control_version,
@@ -34,14 +34,14 @@ pub(super) fn encode_route(route: Route) -> pb::Route {
     }
 }
 
-pub(super) fn manifest(local: Manifest) -> Result<pb::Manifest, GatewayError> {
+pub(crate) fn manifest(local: Manifest) -> Result<pb::Manifest, GatewayError> {
     if !local.events.is_empty() {
-        return Err(invalid("NSH only supports unary services"));
+        return Err(invalid("expected unary manifest"));
     }
     let mut routes = Vec::new();
     for entry in local.routes {
         if entry.route.kind != MethodKind::Unary {
-            return Err(invalid("NSH only supports unary services"));
+            return Err(invalid("expected unary manifest"));
         }
         routes.push(pb::RouteRegistration {
             route: Some(encode_route(entry.route)),
@@ -61,10 +61,10 @@ pub(super) fn manifest(local: Manifest) -> Result<pb::Manifest, GatewayError> {
     })
 }
 
-pub(super) fn imports(hello: pb::Manifest) -> Result<HashMap<String, (Route, u32)>, GatewayError> {
+pub(crate) fn imports(hello: pb::Manifest) -> Result<HashMap<String, (Route, u32)>, GatewayError> {
     let mut routes = HashMap::new();
     if !hello.events.is_empty() {
-        return Err(invalid("NSH only supports unary services"));
+        return Err(invalid("expected unary manifest"));
     }
     for entry in hello.routes {
         if entry.kind() != pb::MethodKind::Unary
@@ -72,20 +72,23 @@ pub(super) fn imports(hello: pb::Manifest) -> Result<HashMap<String, (Route, u32
             || entry.timeout_ms == 0
             || entry.max_concurrency == 0
         {
-            return Err(invalid("invalid NSH route registration"));
+            return Err(invalid("invalid Gateway route registration"));
+        }
+        if let Some(schema) = entry.options_schema.as_deref() {
+            crate::protocol::validate_name(schema)?;
         }
         let route = route(entry.route)?;
         if routes
             .insert(route.name.clone(), (route, entry.timeout_ms))
             .is_some()
         {
-            return Err(invalid("duplicate NSH route"));
+            return Err(invalid("duplicate Gateway route"));
         }
     }
     Ok(routes)
 }
 
-pub(super) fn outcome(result: WireResult) -> pb::result::Outcome {
+pub(crate) fn outcome(result: WireResult) -> pb::result::Outcome {
     match result {
         Ok(bytes) => pb::result::Outcome::Data(bytes),
         Err(error) => pb::result::Outcome::Error(pb::Failure {
@@ -110,7 +113,7 @@ pub(super) fn outcome(result: WireResult) -> pb::result::Outcome {
     }
 }
 
-pub(super) fn decode_result(result: pb::Result) -> WireResult {
+pub(crate) fn decode_result(result: pb::Result) -> WireResult {
     match result.outcome {
         Some(pb::result::Outcome::Data(bytes)) => Ok(bytes),
         Some(pb::result::Outcome::Error(error)) => {

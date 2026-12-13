@@ -1,6 +1,5 @@
-//! One trusted in-process JS surface. Each NSH call carries one unprefixed Gateway v1 frame.
-//! Only byte buffers cross threads. JS keeps one receive pending and dispatches independently.
-mod wire;
+//! Dispatch complete Gateway frames independently of the underlying byte transport.
+pub(crate) mod wire;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,11 +20,64 @@ use wire::invalid;
 const VERSION: u32 = 1;
 const LIMIT: usize = 256;
 
+fn check_size(data: &[u8], options: Option<&[u8]>) -> Result<(), GatewayError> {
+    if data.len() > 8 << 20 || options.is_some_and(|v| v.len() > 64 << 10) {
+        return Err(GatewayError::new(
+            ErrorCode::ResourceExhausted,
+            "message too large",
+        ));
+    }
+    Ok(())
+}
+
 fn closed() -> GatewayError {
-    GatewayError::new(ErrorCode::OwnerUnavailable, "NSH endpoint closed")
+    GatewayError::new(ErrorCode::OwnerUnavailable, "Gateway endpoint closed")
+}
+
+pub(crate) struct Local {
+    registry: Arc<XwInvokeRegistry>,
+    owner: Owner,
+    pub manifest: pb::Manifest,
+}
+
+impl Local {
+    pub fn new(handlers: Vec<InvokeRegistration>) -> Result<Self, GatewayError> {
+        let registry = XwInvokeRegistry::new();
+        let owner = registry.register_owner("rust", handlers, vec![])?;
+        let manifest = wire::manifest(registry.manifest(&owner)?)?;
+        Ok(Self {
+            registry,
+            owner,
+            manifest,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Role {
+    prefix: &'static str,
+    remote_cancel: bool,
+}
+
+impl Role {
+    #[cfg(feature = "nsh")]
+    const NSH: Self = Self {
+        prefix: "r:",
+        remote_cancel: true,
+    };
+
+    #[cfg(all(unix, feature = "uds"))]
+    pub fn uds(listener: bool) -> Self {
+        Self {
+            prefix: if listener { "l:" } else { "d:" },
+            remote_cancel: false,
+        }
+    }
 }
 
 pub struct Endpoint {
+    role: Role,
+    peer: CallContext,
     generation: String,
     registry: Arc<XwInvokeRegistry>,
     owner: Owner,
@@ -41,30 +93,59 @@ pub struct Endpoint {
 
 impl Endpoint {
     /// Open on the application's Tokio runtime. The first receive returns the Rust manifest.
+    #[cfg(feature = "nsh")]
     pub fn open(
         hello: &[u8],
         handlers: Vec<InvokeRegistration>,
     ) -> Result<Arc<Self>, GatewayError> {
-        let frame = Frame::decode(hello).map_err(|_| invalid("invalid NSH hello"))?;
+        let frame = Frame::decode(hello).map_err(|_| invalid("invalid Gateway hello"))?;
         if frame.version != VERSION || frame.generation.is_empty() || !frame.id.is_empty() {
-            return Err(invalid("invalid NSH hello"));
+            return Err(invalid("invalid Gateway hello"));
         }
         let Some(Body::Hello(hello)) = frame.body else {
-            return Err(invalid("expected NSH hello"));
+            return Err(invalid("expected Gateway hello"));
         };
-        let imports = wire::imports(hello)?;
-        if handlers.iter().any(|h| imports.contains_key(&h.route.name)) {
-            return Err(GatewayError::new(
-                ErrorCode::Conflict,
-                "duplicate service route",
-            ));
+        let local = Local::new(handlers)?;
+        let ready = local.manifest.clone();
+        let endpoint = Self::attach(
+            local,
+            frame.generation,
+            hello,
+            Role::NSH,
+            CallContext::trusted("tsx"),
+        )?;
+        endpoint.emit(String::new(), Body::Ready(ready))?;
+        Ok(endpoint)
+    }
+
+    pub(crate) fn attach(
+        local: Local,
+        generation: String,
+        remote: pb::Manifest,
+        role: Role,
+        peer: CallContext,
+    ) -> Result<Arc<Self>, GatewayError> {
+        let imports = wire::imports(remote)?;
+        for entry in &local.manifest.routes {
+            if entry
+                .route
+                .as_ref()
+                .is_some_and(|r| imports.contains_key(&r.name))
+            {
+                return Err(GatewayError::new(
+                    ErrorCode::Conflict,
+                    "duplicate service route",
+                ));
+            }
         }
-        let registry = XwInvokeRegistry::new();
-        let owner = registry.register_owner("rust", handlers, vec![])?;
-        let ready = wire::manifest(registry.manifest(&owner)?)?;
+        let Local {
+            registry, owner, ..
+        } = local;
         let (outgoing, receiver) = mpsc::channel(LIMIT);
         let endpoint = Arc::new(Self {
-            generation: frame.generation,
+            generation,
+            role,
+            peer,
             registry,
             owner,
             runtime: tokio::runtime::Handle::current(),
@@ -82,11 +163,10 @@ impl Endpoint {
                 let endpoint = weak.upgrade();
                 async move {
                     let endpoint = endpoint.ok_or_else(closed)?;
-                    endpoint.invoke_js(route, payload, options, cancel).await
+                    endpoint.invoke_peer(route, payload, options, cancel).await
                 }
             },
         );
-        endpoint.emit(String::new(), Body::Ready(ready))?;
         Ok(endpoint)
     }
 
@@ -116,7 +196,7 @@ impl Endpoint {
         self.outgoing.try_send(frame.encode_to_vec()).map_err(|_| {
             // Losing a reply would strand its caller. Fail the session instead.
             self.close();
-            GatewayError::new(ErrorCode::ResourceExhausted, "NSH frame queue full")
+            GatewayError::new(ErrorCode::ResourceExhausted, "Gateway frame queue full")
         })
     }
 
@@ -129,7 +209,7 @@ impl Endpoint {
         )
     }
 
-    /// The engine thread only accepts frames. It never waits for a handler or callback.
+    /// Dispatch without waiting for a handler or callback.
     pub fn send(self: &Arc<Self>, bytes: &[u8]) -> Result<(), GatewayError> {
         let result = self.accept(bytes);
         if result.is_err() {
@@ -142,14 +222,24 @@ impl Endpoint {
         if self.closed.is_cancelled() {
             return Err(closed());
         }
-        let frame = Frame::decode(bytes).map_err(|_| invalid("invalid NSH frame"))?;
+        let frame = Frame::decode(bytes).map_err(|_| invalid("invalid Gateway frame"))?;
         if frame.version != VERSION || frame.generation != self.generation || frame.id.is_empty() {
-            return Err(invalid("invalid NSH session or request ID"));
+            return Err(invalid("invalid Gateway session or request ID"));
         }
         let id = frame.id;
         match frame.body {
             Some(Body::Invoke(call)) => {
-                let route = wire::route(call.route)?;
+                if !call.context_ref.is_empty() {
+                    let error = GatewayError::new(ErrorCode::Unauthorized, "unknown context");
+                    return self.reply(id, wire::outcome(Err(error)));
+                }
+                if let Err(error) = check_size(&call.payload, call.service_options.as_deref()) {
+                    return self.reply(id, wire::outcome(Err(error)));
+                }
+                let route = match wire::route(call.route) {
+                    Ok(route) => route,
+                    Err(error) => return self.reply(id, wire::outcome(Err(error))),
+                };
                 let cancel = CancelHandle::new();
                 {
                     let mut inbound = self.inbound.lock().unwrap();
@@ -158,7 +248,7 @@ impl Endpoint {
                     }
                     if inbound.len() >= LIMIT {
                         drop(inbound);
-                        let error = GatewayError::new(ErrorCode::ConcurrencyFull, "NSH busy");
+                        let error = GatewayError::new(ErrorCode::ConcurrencyFull, "Gateway busy");
                         return self.reply(id, wire::outcome(Err(error)));
                     }
                     inbound.insert(id.clone(), cancel.clone());
@@ -171,16 +261,20 @@ impl Endpoint {
                             &endpoint.owner,
                             &route,
                             call.payload,
-                            CallContext::trusted("tsx"),
+                            endpoint.peer.clone(),
                             cancel,
                             call.service_options,
                         )
                         .await;
+                    let result = result.and_then(|data| {
+                        check_size(&data, None)?;
+                        Ok(data)
+                    });
                     endpoint.inbound.lock().unwrap().remove(&id);
                     let _ = endpoint.reply(id, wire::outcome(result));
                 });
             }
-            Some(Body::InvokeCancel(target)) => {
+            Some(Body::InvokeCancel(target)) if self.role.remote_cancel => {
                 if let Some(cancel) = self.inbound.lock().unwrap().get(&target) {
                     cancel.cancel();
                 }
@@ -189,19 +283,27 @@ impl Endpoint {
             Some(Body::Result(result)) => {
                 // Cancellation acknowledgements and late results have no waiting caller.
                 if let Some(sender) = self.pending.lock().unwrap().remove(&id) {
-                    let _ = sender.send(wire::decode_result(result));
+                    let decoded = wire::decode_result(result).and_then(|data| {
+                        check_size(&data, None)?;
+                        Ok(data)
+                    });
+                    let _ = sender.send(decoded);
                 }
             }
-            _ => return Err(invalid("unsupported NSH operation")),
+            _ => return Err(invalid("unsupported Gateway operation")),
         }
         Ok(())
     }
 
     fn next_id(&self) -> String {
-        format!("r:{}", self.sequence.fetch_add(1, Ordering::Relaxed))
+        format!(
+            "{}{}",
+            self.role.prefix,
+            self.sequence.fetch_add(1, Ordering::Relaxed)
+        )
     }
 
-    async fn invoke_js(
+    async fn invoke_peer(
         &self,
         route: Route,
         payload: Vec<u8>,
@@ -213,12 +315,16 @@ impl Endpoint {
             .get(&route.name)
             .ok_or_else(|| GatewayError::new(ErrorCode::UnknownRoute, "route not registered"))?;
         actual.accepts(&route)?;
+        check_size(&payload, service_options.as_deref())?;
         let id = self.next_id();
         let (sender, receiver) = oneshot::channel();
         {
             let mut pending = self.pending.lock().unwrap();
             if pending.len() >= LIMIT {
-                return Err(GatewayError::new(ErrorCode::ConcurrencyFull, "NSH busy"));
+                return Err(GatewayError::new(
+                    ErrorCode::ConcurrencyFull,
+                    "Gateway busy",
+                ));
             }
             pending.insert(id.clone(), sender);
         }
@@ -239,9 +345,14 @@ impl Endpoint {
             result = receiver => result.unwrap_or_else(|_| Err(closed())),
             _ = cancel.cancelled() => Err(crate::rpc::cancelled()),
             _ = tokio::time::sleep(Duration::from_millis(u64::from(*timeout) + 1000)) => {
-                Err(GatewayError::new(ErrorCode::Timeout, "JS handler timed out"))
+                Err(GatewayError::new(ErrorCode::Timeout, "remote handler timed out"))
             }
         }
+    }
+
+    #[cfg(all(unix, feature = "uds"))]
+    pub(crate) async fn closed(&self) {
+        self.closed.cancelled().await;
     }
 
     pub fn close(&self) {
@@ -254,7 +365,7 @@ impl Endpoint {
     }
 }
 
-// Rpc cancellation drops the invoke future, so notify JS even without a final poll.
+// Rpc cancellation drops the invoke future, so notify the peer even without a final poll.
 struct Pending<'a> {
     endpoint: &'a Endpoint,
     id: &'a str,
@@ -263,7 +374,7 @@ struct Pending<'a> {
 impl Drop for Pending<'_> {
     fn drop(&mut self) {
         let pending = self.endpoint.pending.lock().unwrap().remove(self.id);
-        if pending.is_some() {
+        if pending.is_some() && self.endpoint.role.remote_cancel {
             let _ = self.endpoint.emit(
                 self.endpoint.next_id(),
                 Body::InvokeCancel(self.id.to_owned()),

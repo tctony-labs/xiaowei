@@ -15,5 +15,13 @@ pub use rpc::{CancelHandle, Rpc};
 #[cfg(feature = "napi")]
 pub mod napi;
 
+#[cfg(any(feature = "nsh", all(unix, feature = "uds")))]
+mod framed;
+
 #[cfg(feature = "nsh")]
-pub mod nsh;
+pub mod nsh {
+    pub use crate::framed::Endpoint;
+}
+
+#[cfg(all(unix, feature = "uds"))]
+pub mod uds;

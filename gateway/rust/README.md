@@ -30,9 +30,15 @@ remote transport 替换时先使旧 delivery 闭包失效，再重建 persistent
 
 上下文字段私有且不实现反序列化；业务不得从 payload 构造权限。
 
+## Unix socket
+
+在 Unix 平台启用 `uds` feature。用 [`uds::Services`](src/uds.rs) 声明本地 handlers、对端必备 Route 及 options 类型，并由宿主传入对端的 `CallContext`。使用 `uds::listen` 监听，将接受的 UnixStream 传给 `uds::accept`，或使用 `uds::connect` 主动连接。监听方负责清理 socket 文件。
+
+保留 `Connection` 并通过 `client()` 发起调用，handler 内可使用注入的 client 反向调用。等待 `closed()` 可感知断线。`close()` 或释放 Connection 会结束连接。参考[跨进程示例](examples/uds_fixture.rs)。
+
 ## NSH 通信接入与关闭
 
-开启 `nsh` feature，在 Tokio runtime 内调用 [`nsh::Endpoint::open`](src/nsh/mod.rs)，传入 TS 的 hello 和本地一元 handler。两端在 hello／ready 交换服务清单。该适配器只用于同一 App 内相互信任的 JS 和 Rust 代码，调用身份由宿主设置。NSH 框架绑定留在[移动宿主](../../mobile/rust/src/lib.rs)。
+开启 `nsh` feature，在 Tokio runtime 内调用 [`nsh::Endpoint::open`](src/framed/mod.rs)，传入 TS 的 hello 和本地一元 handler。两端在 hello／ready 交换服务清单。该适配器只用于同一 App 内相互信任的 JS 和 Rust 代码，调用身份由宿主设置。NSH 框架绑定留在[移动宿主](../../mobile/rust/src/lib.rs)。
 
 每次 `send` 或 `receive` 传递一个 [Gateway v1 Frame](../../contracts/proto/gateway/protocol.proto)，FFI 已提供消息边界。Rust 用 `endpoint.client()` 调 TS，handler 内嵌套调用使用注入的 client。关闭时 `close` 取消在途调用并唤醒等待接收的一端。当前只开放一元方法，流和事件不进入清单。
 

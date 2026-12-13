@@ -30,6 +30,10 @@ Storage、搜索／剪贴板业务、LLM 和桌面装配测试归 [desktop/tests
 
 [NSH TS 测试](../ts/test/nsh.test.ts)和 [Rust 测试](../rust/tests/nsh.rs)直接收发 Gateway v1 帧，覆盖清单冲突、嵌套反向调用、取消、过期帧和关闭。真实 NSH 运行时的双向账号调用由[移动端回归](../../mobile/tests/verify-account.mjs)覆盖。
 
+## Unix socket
+
+`pnpm gateway:test` 执行 [Go 竞态检查](../go/uds_test.go)、[Rust](../rust/src/uds.rs) 和 [TS](../ts/test/uds.test.ts) 的分帧、关闭测试，再运行[三语言互操作测试](uds.test.mjs)。每一组都启动独立的监听进程与连接进程，使用临时 socket，连接方发起请求，监听方在回复前反向调用。另用手工构造的帧检查错误握手、未知路由、类型不匹配、未授权上下文和过期代次。
+
 ## Worker 验证
 
 `ts/test/worker.test.ts` 使用真实 Node Worker，验证 typed handler 的线程归属、交错流、执行配额、超时后仍占许可、pending open／next／return 的取消、权限回传和子流寿命、CPU 阻塞下 main 继续响应、错误／退出／替换、损坏帧与 token 拒绝、传输表及 payload 上限。控制门闩走独立测试 MessagePort，不把测试信号混入 Gateway 协议。门闩释放与业务请求经过不同端口，iterator 的 returned 通知也早于框架配额清理；释放后的可用性断言仅对对应的配额占满错误进行最多 5 秒的等待重试，其他错误立即失败，配额未释放也会失败。释放前仍直接断言配额占满，不能用重试掩盖提前释放。

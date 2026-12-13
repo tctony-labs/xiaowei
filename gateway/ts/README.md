@@ -34,6 +34,12 @@ TS 编码前限制对象节点数、深度及字符串／bytes 预算，防止�
 
 上下文使用私有 WeakMap 校验，反序列化对象或复制 trusted 字段无效；client transport 不接受 caller 元数据。
 
+## Unix socket
+
+Node.js 使用 [`xiaowei-gateway/uds`](src/uds/index.ts)。监听方在 `listen(path, onSocket)` 的回调中调用 `accept(socket, services)`，主动方用 `connect(path, services)`。宿主传入本地 handlers、对端所需方法 required 和本地赋予对端的 peer 权限。连接提供 `client`、`close()` 和 `closed`。调用见[独立进程示例](../tests/uds-peer.mjs)。
+
+工作区 Node 进程使用 `--conditions=source --import tsx` 加载 Gateway 和协议源码。`node:net` 仅由 UDS 入口加载。
+
 ## NSH 通信适配层
 
 [`xiaowei-gateway/nsh`](src/nsh/index.ts) 供 NSH 直接打包 TS 源码，不依赖 Node 或 Electron。`connectNsh(open, handlers)` 向同一 App 内的 Rust 端点发送 hello，读取 ready 后返回 `client` 和 `close`。用 `bindHandlers` 提供 Rust 可调用的 TS 方法，用 `bindClient` 调用 Rust。接收循环持续读取下一帧，允许 handler 在答复前发起嵌套调用。

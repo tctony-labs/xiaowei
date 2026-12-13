@@ -6,7 +6,7 @@
 
 ## What
 
-iOS 界面已经确认，先把登录与对话交互接入[正式客户端](../../../mobile/README.md)。后台已确认由 Go Server 和 Rust Agent 分别发布镜像，用 Compose 一起运行。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接，通用协议已落地，后台尚未接入。
+iOS 界面已经确认，先把登录与对话交互接入[正式客户端](../../../mobile/README.md)。后台已确认由 Go Server 和 Rust Agent 分别发布镜像，用 Compose 一起运行。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接，通用协议和 UDS 双向一元调用已落地，后台业务尚未接入。
 
 ## How
 
@@ -45,7 +45,8 @@ flowchart LR
 - [x] 整理 [Gateway 通用协议与 UDS 适配设计](2026-11-30-super-agent/gateway-uds.md)和[服务端绑定目标](2026-11-30-super-agent/server-architecture.md#服务端-rust-入口与生成目标)。同一条连接承载 Go 调 Agent、Rust 调 Llm，首版共六个方法。
 - [x] S1a 已完成[通用协议](../../../contracts/proto/gateway/protocol.proto)、三语言生成、互读和[现有适配器兼容验证](../../../gateway/tests/README.md#gateway-v1-协议兼容)。
 - [x] 在 S1a 后插入 [NSH 移动端接入](../../../mobile/README.md#应用内通信)，使用 Gateway v1 双向调用账号和连接观察器。
-- [ ] S1b 在 Gateway 接入 UDS 分帧、清单交换和双向一元调用。
+- [x] S1b 完成 [UDS 双向一元调用](../../../gateway/README.md#unix-socket)，Go、Rust、TS 的九种组合均已互通。
+- [ ] S2 实现 UDS 响应流、按需读取、远端取消和断线清理。
 - [ ] 评审 Rust 入口、共用消息转换的包位置和会话恢复要求。早期后台试验已清理。
 
 ### Server 实施切片（建议）
@@ -76,7 +77,7 @@ flowchart LR
 | S5b · iOS 联调 | 从 xw-api 经 xiaowei-mobile、NSH 接入已认证的响应流和取消，复用登录连接与已有 UI | iOS 展示增量、停止并继续追问。切后台后已接纳的回答继续执行，回前台用快照替换旧视图，不丢失或重复拼接 |
 | S6 · 分镜像独立更新 | Compose 运行 Go 和 Rust 两个镜像，共享专用 socket 目录。Go 监听，Rust 主动连接和重连 | 回答中只替换 Agent，Go 和账号连接保持，未完成回答明确中断。新 Agent 可接收下一次输入，旧请求不自动重放 |
 
-**实施顺序**。下一步实施 S1b，暂不改业务 proto、Agent 或部署。S1b 后 S2 和 S3a 可并行。Go 与 Rust 互通后即可推进后台，TS 在同一套测试中完成三种语言的九种监听与连接组合。S3b 通过后 S4 与 S5 可并行，S5 沿用测试模型。最后用真实模型做 S6 验收。
+**实施顺序**。下一步实施 S2。S3a 可与 S2 并行，开始前先确认下面的包边界。S3b 通过后 S4 与 S5 可并行，S5 沿用测试模型。最后用真实模型做 S6 验收。
 
 **需要提前核对的边界**
 
@@ -87,7 +88,9 @@ flowchart LR
 
 ## Outcome
 
-2026-12-13 插入的 NSH 改造已完成。NSH 只绑定通用端点，TS 调用 Rust 的账号服务，Rust 反调 TS 通知连接状态。复用 S1a 的 Frame 与清单，现有桌面适配器保持原有协议。Gateway 测试覆盖双向嵌套、取消、关闭和异常帧，iOS 验收见[移动端记录](2026-10-25-mobile-development.md#outcome)。下一片仍为 S1b。
+2026-12-13 S1b 已完成。[Gateway 互操作测试](../../../gateway/tests/README.md#unix-socket)用独立进程跑通 Go、Rust 和 Node.js 九种监听与连接组合，在同一连接内嵌套调用，验证空 PB、非空 PB 和结构化错误。三端均拒绝不兼容的握手，未知方法和不匹配的调用不会分发到其他服务，过期代次会结束连接。各端单测覆盖分帧和在途调用断线。Rust 与 TS 复用 NSH 的帧分发逻辑，iPhone 17 Pro 模拟器三项回归通过。未修改服务端业务、模型或部署。
+
+2026-12-13 插入的 NSH 改造已完成。NSH 只绑定通用端点，TS 调用 Rust 的账号服务，Rust 反调 TS 通知连接状态。复用 S1a 的 Frame 与清单，现有桌面适配器保持原有协议。Gateway 测试覆盖双向嵌套、取消、关闭和异常帧，iOS 验收见[移动端记录](2026-10-25-mobile-development.md#outcome)。
 
 2026-12-13 S1a 已完成。[契约生成配置](../../../contracts/generate.config.json)从同一份通用协议输出 Go、Rust、TS 三个独立包。连续两次 `just gen` 产物一致，`pnpm contracts:test` 通过 25 组样例的六向互读、截断拒绝和未知字段兼容检查，`just check` 通过。UDS 分帧和握手留在 S1b，事件仅定义协议，已有适配器未迁移。
 
