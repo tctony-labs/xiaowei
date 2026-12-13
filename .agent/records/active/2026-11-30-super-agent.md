@@ -6,26 +6,22 @@
 
 ## What
 
-[iOS 客户端](../../../mobile/README.md)已通过登录连接接入无工具多轮对话，并与真实模型完成联调。[内部通信方案](2026-11-30-super-agent/server-architecture.md)采用 Gateway 的 UDS transport，Go 监听，Rust 主动连接。[生产 Compose](../../../server/docs/deployment.md) 分开运行 Go Server 与 Rust Agent，已通过本地独立更新验收。
+**MVP 已完成。** [iOS 客户端](../../../mobile/README.md)登录后进入当前账号的主对话，支持流式回答、停止和多轮追问。Go Server 和 Rust Agent 已分镜像部署，iOS Release 真机验收通过。
 
 ## How
 
-[Personal Agent 总体提案](../proposed/2026-11-02-personal-agent.md)保留完整方向。云端助手拥有会话，客户端负责交互，执行能力可按需扩展。下图实线是首步建议，虚线只标出将来的接入位置。
-
 ```mermaid
 flowchart LR
-    A["iOS · NSH"] --> G["Go · 鉴权与访问控制"]
-    D["桌面 Quick Chat"] -.-> G
-    subgraph S["云端 Personal Agent"]
-        C["主会话与上下文"] --> R["无工具 Agent loop"]
-        C -.-> E["按需协调其他执行能力"]
-    end
-    G --> C
-    R --> H["Go · 模型服务"] --> M["文本模型"]
-    E -.-> P["云端或已授权设备"]
+    UI["iOS · NSH TSX"] <-->|Gateway FFI| Mobile["移动端 Rust"]
+    Mobile <-->|认证 WebSocket| Go["Go Server"]
+    Go <-->|Gateway UDS| Agent["Rust Agent · 内存会话"]
+    Go --> DB["PostgreSQL · 账号"]
+    Go --> Model["文本模型"]
 ```
 
-第一步只让同一账号的输入抵达同一条对话。未来增加入口时，客户端仍然围绕这条对话交互。是否需要独立执行、如何协作，都等有具体场景再设计。暂不定义任务对象、工具、调度或设备协议。
+[Go 监听，Rust 主动连接](2026-11-30-super-agent/server-architecture.md)。Go 按账号管理会话归属，Rust 在同一条连接上反向调用 Go 的模型服务。手机断线后可以重新订阅，前提是 Go 与 Agent 之间的连接仍在。
+
+MVP 仅覆盖无工具对话。跨重启恢复、工具和多设备协作留给后续场景，整体方向见 [Personal Agent 提案](../proposed/2026-11-02-personal-agent.md)。
 
 ### 与 Mobile、Server 同步
 
@@ -54,11 +50,11 @@ flowchart LR
 - [x] S5b 将 iOS 现有对话界面接到认证响应流，完成真实模型联调。
 - [x] S6a Go 和 Rust 分镜像构建，CI 支持按组件发布并固定另一端 digest。
 - [x] S6b 隔离 Compose 验证 Agent 独立替换、在途回答中断和原账号连接继续对话。
-- [ ] S6c 部署流程和回滚说明已更新，待远端 CI 与生产验收。
+- [x] S6c 发布 CI 构建两个镜像，生产部署和 iOS 真机验收通过。
 
 ### Server 实施切片
 
-首版只做登录后每个账号一条对话，支持多轮文本、流式显示和停止。保留六个里程碑，拆成九个可分别验收的切片。后续切片按依赖推进。
+首版只做登录后每个账号一条对话，支持多轮文本、流式显示和停止。以下按交付依赖列出各切片及验收范围。
 
 ```mermaid
 flowchart LR
@@ -67,8 +63,9 @@ flowchart LR
     E --> F["S4 真实模型"]
     E --> G["S5a 账号与对话 API"] --> J["S5a.1 本地开发入口"] --> H["S5b iOS 联调"]
     F --> J
-    F --> I["S6 独立更新验收"]
-    H --> I
+    F --> I["S6a 分镜像构建"] --> K["S6b 独立更新验收"]
+    K --> L["S6c 生产部署"]
+    H --> L
 ```
 
 | 切片 | 交付边界 | 独立验收 |
@@ -81,11 +78,13 @@ flowchart LR
 | S5a · 认证对话 API | 在同一变更对齐单会话业务契约、生成物、Go 账号归属和认证 WS 的发送、观察、停止。使用测试客户端验收 | 无需 iOS 或真实模型。首帧返回快照，随后收到增量。重订阅可恢复，其他账号不能观察或中断，原登录及 HTTP 一元调用通过回归 |
 | S5a.1 · 本地开发入口 | `just server` 确保共享 PostgreSQL 就绪并启动 Go Server 与 Rust Agent，使用本次启动专属 socket 和已有模型配置 | 两个进程能独立重启。Ctrl+C 或关闭启动终端后，本次启动的服务进程退出，HTTP 端口和 socket 释放，保留共享数据库 |
 | S5b · iOS 联调 | 从 xw-api 经 xiaowei-mobile、NSH 接入已认证的响应流和取消，复用登录连接与已有 UI | iOS 展示增量、停止并继续追问。切后台后已接纳的回答继续执行，回前台用快照替换旧视图，不丢失或重复拼接 |
-| S6 · 分镜像独立更新 | Compose 运行 Go 和 Rust 两个镜像，共享专用 socket 目录。Go 监听，Rust 主动连接和重连 | 回答中只替换 Agent，Go 和账号连接保持，未完成回答明确中断。新 Agent 可接收下一次输入，旧请求不自动重放 |
-
-S6 使用真实模型验收，暂按内存会话估算。独立更新不保证恢复历史，若首版要求 Agent 重启后继续原对话，另拆持久化与恢复。工具、任务调度和设备协作不在首版范围内。
+| S6a · 分镜像构建 | Go Server 和 Rust Agent 各自构建镜像 | 发布流程可以单独选择组件，固定另一端镜像摘要 |
+| S6b · 独立更新 | Compose 共享专用 socket 目录。Go 监听，Rust 主动连接和重连 | 回答中只替换 Agent，Go 和账号连接保持，未完成回答明确中断。新 Agent 可接收下一次输入，旧请求不自动重放 |
+| S6c · 生产验收 | 两个镜像按[部署流程](../../../server/docs/deployment.md)上线 | 服务健康检查、认证连接和 iOS Release 真机对话通过 |
 
 ## Outcome
+
+2026-12-13 完成 MVP 验收。发布 CI 构建 Go Server 与 Rust Agent 镜像，生产环境已启用真实模型。用户在 iPhone 15 Plus 上确认 Release 版对话可用。[会话保存在内存中](../../../server/agent/README.md#登录后的对话)，未启用 rollout。Go 与 Agent 重连后从新对话开始。
 
 2026-12-13 S6 本地验收通过。[隔离环境](../../../server/README.md#测试与构建)分别使用流式测试服务和真实模型，在首段文本后替换 Agent。原 WebSocket 收到明确中断，保持账号访问并在新会话完成下一轮。测试服务额外核对旧请求已取消且没有重放。强制终止 Go 后能清理失效 socket，原 Agent 自动重连。继续使用内存会话。发布、升级和回滚入口见[部署文档](../../../server/docs/deployment.md)。
 
@@ -93,7 +92,7 @@ S6 使用真实模型验收，暂按内存会话估算。独立更新不保证�
 
 同日曾用 `com.tctony.xiaowei` 直连本地 `just server` 复验上述流程。按 `r` 重新编译并启动 App 后，登录态、部分回答和停止状态均已恢复，继续追问能正确复述首轮代号。此过程保持 Go 和 Rust 进程运行。[Server Agent](../../../server/agent/src/gateway.rs) 仍使用内存会话，未启用 rollout。复验后移除模拟器的 `xcrun` 适配，确认 `just ios` 和 `r` 均可启动 NSH 默认宿主。
 
-2026-12-13 S5b 联调前已统一[服务端配置](../../../server/docs/persistence.md#配置加载)。Go 保留单模型，固定模型引用，支持本地密钥变量和生产直接配置。开发数据库交给 Docker CLI，生产 Compose 与 Go 配置分开维护。独立 PostgreSQL、Rust Agent 联调及 Go 竞态测试通过，隔离 Compose 验证了预检查、登录、重建和备份恢复。尚未部署，首次升级须按[迁移说明](../../../server/docs/deployment.md#升级与回滚)准备候选配置。
+2026-12-13 S5b 联调前已统一[服务端配置](../../../server/docs/persistence.md#配置加载)。Go 保留单模型，固定模型引用，支持本地密钥变量和生产直接配置。开发数据库交给 Docker CLI，生产 Compose 与 Go 配置分开维护。独立 PostgreSQL、Rust Agent 联调及 Go 竞态测试通过，隔离 Compose 验证了预检查、登录、重建和备份恢复。首次升级的配置要求见[迁移说明](../../../server/docs/deployment.md#升级与回滚)。
 
 2026-12-13 S5a.1 已完成。[本地开发入口](../../../server/README.md#本地开发)统一为 `just server`。每次启动使用独立的临时 socket。Go 和 Rust 二进制直接由控制脚本管理，避免原来的脱离终端进程组残留。联调测试并入 `just test`。
 
@@ -140,4 +139,4 @@ Go 在接受 Agent 连接时解析四条路由，未启用监听时无需初始�
 2026-12-12 已将确认过的原型接入[正式 iOS 入口](../../../mobile/App.tsx)，移除演示登录与预写回答。通过 NSH 检查和构建、TypeScript、Biome、移动核心测试和 iOS 设备目标编译检查。模拟器包已安装并启动，确认首次打开显示正式登录页。
 
 - [账号链路](../../../mobile/tests/account-flow.tsx)在 iPhone 17 模拟器通过隔离 Go 服务验证未登录限制、错密码、登录、认证 WS、凭据轮换、恢复、草稿保留和退出。模拟器 Keychain 的修复见 [Mobile](2026-10-25-mobile-development.md#current-work)。
-- [对话组件](../../../mobile/tests/chat-flow.tsx)使用隔离的测试回复，在模拟器验证了逐步显示、停止保留部分文字、追问和失败后再次发送。真实 Agent、模型、独立升级和重启恢复尚未联调。
+- [对话组件](../../../mobile/tests/chat-flow.tsx)使用隔离的测试回复，在模拟器验证了逐步显示、停止保留部分文字、追问和失败后再次发送。该轮仅验证界面，真实服务联调见上方 S5b 和 S6。

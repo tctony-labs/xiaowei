@@ -153,6 +153,6 @@ Quick Chat 拟成为云端实例的快捷入口，与手机访问用户有权使
 
 2026-11-02 已读取文章并结合当前代码梳理总体结构。总体实体采用 Personal Agent Instance，运行在服务器；支持一个用户使用多个实例、多个用户共同使用同一实例。手机与 Quick Chat 访问目标实例，服务器／Mac／手机均可作为 Worker，按用户要求、任务类型和所需环境动态分发。本地 Chat 独立窗口保留为待细化方案。
 
-[Super Agent](../active/2026-11-30-super-agent.md#current-work) 跟踪已确认的 iOS 界面和无工具对话方案。Go Server 和 Rust Agent 已确认分镜像运行，内部通信方案见[服务端设计](../active/2026-11-30-super-agent/server-architecture.md)。本文保留整体方向，其余能力尚未排期。
+[Super Agent](../active/2026-11-30-super-agent.md#outcome) 已完成 iOS 无工具对话 MVP 的生产验收。Go Server 和 Rust Agent 分镜像运行，内部通信方案见[服务端设计](../active/2026-11-30-super-agent/server-architecture.md)。本文保留整体方向，其余能力尚未排期。
 
 后续再明确具体使用场景与交付范围，包括实例的创建／管理、成员权限与可见范围、Worker 的接入范围与实际能力、服务端运行时与模型接入、通信及持久化、调度与恢复策略，以及实例切换和本地 Chat 窗口方案。当前不以这些细节作为整体结构讨论的前置。

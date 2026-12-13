@@ -8,7 +8,7 @@
 
 ## 谁建立连接
 
-Go 是常驻宿主，按[进程配置](../../../../server/agent/README.md)启用监听。生产计划使用共享目录下的 `/run/xiaowei/gateway.sock`。只有 Go 创建和清理 socket 文件，Rust 连接失败或断线后退避重连。Agent 独立升级时，监听端和客户端账号连接可以保持。Go 重启后也由 Rust 恢复连接。
+Go 是常驻宿主，按[进程配置](../../../../server/agent/README.md)启用监听。生产环境使用共享目录下的 `/run/xiaowei/gateway.sock`。只有 Go 创建和清理 socket 文件，Rust 连接失败或断线后退避重连。Agent 独立升级时，监听端和客户端账号连接可以保持。Go 重启后也由 Rust 恢复连接。
 
 ```mermaid
 sequenceDiagram
@@ -120,10 +120,8 @@ Go 在创建与发送时提供已验证的调用来源。Rust 使用远端来源
 
 ## 独立更新的边界
 
-当前[应用镜像](../../../../server/deploy/Dockerfile)只含 Go Server 和健康检查程序，[生产 Compose](../../../../server/deploy/compose.yaml)只有 `server` 和 `db`。拟增加 `agent` 服务、独立镜像摘要与健康检查。Go 其他业务的就绪状态不依赖 Agent 在线。独立更新要求保留方法全名、消息全名、字段编号和既有事件语义，新增字段要允许旧端缺省。上线前验证现有 Go 与新旧 Rust 的组合。
+[生产 Compose](../../../../server/deploy/compose.yaml) 运行 `server`、`agent` 和 `db`。[Go Server](../../../../server/deploy/Dockerfile) 和 [Rust Agent](../../../../server/agent/Dockerfile) 各自构建镜像、固定摘要并检查健康状态。Go 的就绪检查不依赖 Agent。Agent 禁用网络，只读挂载共享 socket 目录，在自己的临时目录记录连接状态。
 
-独立重启可以保住 Go 连接，无法自动保住正在生成的回答。当前会话属于单条 UDS 连接，Agent 重启或 UDS 断线都会丢失上下文。需要跨重启接着聊时，按[现有服务端约定](../2026-10-11-server-development.md)另审 PostgreSQL 恢复方案。是否要求首版支持恢复仍待确认。
+[单独更新 Agent](../../../../server/docs/deployment.md#单独更新-agent) 要求新旧版本兼容。保留方法全名、消息全名、字段编号和既有事件语义，新增字段允许旧端缺省。上线前验证现有 Go 与新旧 Rust 的组合。
 
-首个验收用例在同一条真实 UDS 连接上挂起会话的 next，同时反向发起模型请求，再发中断，确认读循环没有被阻塞，取消只影响目标流。还要覆盖半帧断线、非法长度、Agent 重连与旧响应隔离。
-
-业务联调覆盖多轮追问、回执丢失、停止回答、观察断线、供应商中途报错及跨账号访问。回答中只替换 Agent 时，检查 Go 容器和账号连接保持不变，未完成回答明确中断，重连后可再次发送且旧请求不会自动重放。
+[隔离验收](../2026-11-30-super-agent.md#outcome)已验证回答中替换 Agent 时，Go 和客户端账号连接保持，未完成的回答明确中断。新 Agent 就绪后可在原 WebSocket 上发起新对话，旧请求不会自动重放。[内存会话](../../../../server/agent/README.md#登录后的对话)随 UDS 连接结束，MVP 不恢复跨重启的上下文。
