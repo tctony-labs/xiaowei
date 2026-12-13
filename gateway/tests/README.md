@@ -18,7 +18,7 @@ Storage、搜索／剪贴板业务、LLM 和桌面装配测试归 [desktop/tests
 
 ## Gateway v1 协议兼容
 
-`pnpm gateway:test` 通过[共享兼容用例](../ts/test/fixtures/protocol.ts)检查现有 Client 和 Manifest 的信息能否由 [Gateway v1](../../contracts/proto/gateway/protocol.proto) 表达。`proto-gateway-ts` 只作为测试依赖。测试用 PB 往返后的路由和请求驱动原有适配器，再核对响应、流策略、结束、取消和不兼容错误。选项分别测试未传、空 PB 和非空 PB。
+`pnpm gateway:test` 通过[共享兼容用例](../ts/test/fixtures/protocol.ts)检查现有 Client 和 Manifest 的信息能否由 [Gateway v1](../../contracts/proto/gateway/protocol.proto) 表达。测试用 PB 往返后的路由和请求驱动原有适配器，再核对响应、流策略、结束、取消和不兼容错误。选项分别测试未传、空 PB 和非空 PB。
 
 | 入口 | 验证边界 |
 | --- | --- |
@@ -27,6 +27,8 @@ Storage、搜索／剪贴板业务、LLM 和桌面装配测试归 [desktop/tests
 | [Electron IPC](../ts/test/electron.test.ts) | 使用现有 main、preload、renderer 适配器及模拟 IPC，检查宿主注册的清单、调用、流和事件。独立 Electron 集成验收另取真实跨 contextBridge 请求，核对 ID、会话、方法和 payload |
 
 适配器仍使用各自的消息格式。协议兼容用例只转换共享语义，不要求旧端点直接解码 v1 Frame。原有连接管理、权限上下文、请求关联和回调机制由各自的测试覆盖。
+
+[NSH TS 测试](../ts/test/nsh.test.ts)和 [Rust 测试](../rust/tests/nsh.rs)直接收发 Gateway v1 帧，覆盖清单冲突、嵌套反向调用、取消、过期帧和关闭。真实 NSH 运行时的双向账号调用由[移动端回归](../../mobile/tests/verify-account.mjs)覆盖。
 
 ## Worker 验证
 

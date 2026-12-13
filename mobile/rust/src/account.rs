@@ -3,8 +3,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use nsh_core::prelude::{JsObject, PropEnum};
 use prost::Message;
+use proto_mobile_rs::xiaowei::mobile::{AccountView, LoginRequest as MobileLoginRequest};
 use proto_server_rs::xiaowei::server::{
     AuthErrorCode, Authenticated, ErrorCode, LoginRequest, PasswordLogin, login_request,
 };
@@ -18,19 +18,12 @@ const DEVICE_ID_KEY: &str = "device-id";
 const UNAUTHENTICATED: i32 = ErrorCode::Unauthenticated as i32;
 const SUCCESS: i32 = ErrorCode::Success as i32;
 
-#[derive(Clone, Copy, PartialEq, PropEnum)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Action {
     Restore,
     ForceRestore,
     Maintain,
     Logout,
-}
-
-#[derive(JsObject)]
-pub(crate) struct AccountView {
-    pub email: Option<String>,
-    pub next_maintenance_at_ms: i64,
-    pub error: Option<String>,
 }
 
 #[derive(PartialEq)]
@@ -71,16 +64,6 @@ struct State {
     remove_on_retry: bool,
 }
 
-impl State {
-    fn view(&self, next_maintenance_at_ms: i64, error: Option<String>) -> AccountView {
-        AccountView {
-            email: self.saved.as_ref().map(|entry| entry.email.clone()),
-            next_maintenance_at_ms,
-            error,
-        }
-    }
-}
-
 pub(crate) struct Account {
     pub client: Arc<MobileClient>,
     store: Store,
@@ -90,7 +73,33 @@ pub(crate) struct Account {
     active: AtomicBool,
 }
 
+fn server_login_request(device_id: &str, input: MobileLoginRequest) -> LoginRequest {
+    LoginRequest {
+        device_id: device_id.into(),
+        device_name: input.device_name,
+        thirdparty_bind_token: None,
+        credential: Some(login_request::Credential::Password(PasswordLogin {
+            email: input.email,
+            password: input.password,
+        })),
+    }
+}
+
 impl Account {
+    fn view(
+        &self,
+        state: &State,
+        next_maintenance_at_ms: i64,
+        error: Option<String>,
+    ) -> AccountView {
+        AccountView {
+            server: self.server.into(),
+            email: state.saved.as_ref().map(|entry| entry.email.clone()),
+            next_maintenance_at_ms,
+            error,
+        }
+    }
+
     pub fn open(server: &'static str) -> Result<Self> {
         let store = Store::new()?;
         let device_id = match store.read(DEVICE_ID_KEY)? {
@@ -143,7 +152,7 @@ impl Account {
             self.save_checkpoint(&mut state)
         };
         let next = self.apply(&state, pending.is_ok()).await?;
-        Ok(state.view(next, pending.err()))
+        Ok(self.view(&state, next, pending.err()))
     }
 
     pub fn cancel(&self) {
@@ -164,25 +173,12 @@ impl Account {
         self.client.close().await.map_err(log_error)
     }
 
-    pub async fn login(
-        &self,
-        email: String,
-        password: String,
-        device_name: String,
-    ) -> Result<AccountView> {
+    pub async fn login(&self, input: MobileLoginRequest) -> Result<AccountView> {
         let mut state = self.state.lock().await;
         if !self.is_active() || state.saved.is_some() {
-            return Ok(state.view(0, None));
+            return Ok(self.view(&state, 0, None));
         }
-        let request = LoginRequest {
-            device_id: state.device_id.clone(),
-            device_name,
-            thirdparty_bind_token: None,
-            credential: Some(login_request::Credential::Password(PasswordLogin {
-                email,
-                password,
-            })),
-        };
+        let request = server_login_request(&state.device_id, input);
         let operation = self
             .client
             .login(self.context(None, false), request.encode_to_vec())
@@ -194,38 +190,38 @@ impl Account {
             } else {
                 "暂时无法登录，请重试"
             };
-            return Ok(state.view(0, Some(message.into())));
+            return Ok(self.view(&state, 0, Some(message.into())));
         }
 
         let data = outcome.authenticated.ok_or("登录响应缺少会话")?;
         let credentials = Credentials::decode(data, &state.device_id)?;
         if !self.is_active() {
             self.revoke(credentials.data).await;
-            return Ok(state.view(0, None));
+            return Ok(self.view(&state, 0, None));
         }
         if let Err(error) = self.store.write(&self.session_key(), &credentials.data) {
             self.revoke(credentials.data).await;
-            return Ok(state.view(0, Some(error)));
+            return Ok(self.view(&state, 0, Some(error)));
         }
         state.saved = Some(credentials);
         log::info!("[{}:{}] Login session saved", file!(), line!());
         let next = self.apply(&state, true).await?;
-        Ok(state.view(next, None))
+        Ok(self.view(&state, next, None))
     }
 
     pub async fn perform(&self, action: Action) -> Result<AccountView> {
         let mut state = self.state.lock().await;
         if !self.is_active() {
-            return Ok(state.view(0, None));
+            return Ok(self.view(&state, 0, None));
         }
         if state.remove_on_retry {
             self.remove(&mut state)?;
             self.apply(&state, false).await?;
-            return Ok(state.view(0, None));
+            return Ok(self.view(&state, 0, None));
         }
         self.save_checkpoint(&mut state)?;
         let Some(saved) = state.saved.as_ref() else {
-            return Ok(state.view(0, None));
+            return Ok(self.view(&state, 0, None));
         };
         let context = self.context(Some(saved.data.clone()), true);
         // A previous save failure may have disconnected the active client.
@@ -254,21 +250,22 @@ impl Account {
             state.remove_on_retry = true;
             self.apply(&state, false).await?;
             self.remove(&mut state)?;
-            return Ok(state.view(
+            return Ok(self.view(
+                &state,
                 0,
                 (outcome.code == UNAUTHENTICATED).then(|| "登录已过期，请重新登录".into()),
             ));
         }
         if outcome.code == SUCCESS {
             let next = self.apply(&state, true).await?;
-            return Ok(state.view(next, None));
+            return Ok(self.view(&state, next, None));
         }
         let message = if action == Action::Logout {
             "暂时无法退出，请重试"
         } else {
             "暂时无法连接，请重试"
         };
-        Ok(state.view(0, Some(message.into())))
+        Ok(self.view(&state, 0, Some(message.into())))
     }
 
     async fn drive(
@@ -408,4 +405,30 @@ pub(crate) fn log_error(error: xiaowei_mobile::MobileError) -> String {
         }
     }
     "操作未完成，请重试".into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mobile_login_uses_native_device_and_preserves_password() {
+        let input = MobileLoginRequest {
+            email: "user@example.com".into(),
+            password: " keep spaces ".into(),
+            device_name: "iPhone".into(),
+        };
+        let request = server_login_request("native-device", input);
+        let bytes = request.encode_to_vec();
+        let decoded = LoginRequest::decode(bytes.as_slice()).unwrap();
+
+        assert_eq!(decoded.device_id, "native-device");
+        assert_eq!(decoded.device_name, "iPhone");
+        assert!(decoded.thirdparty_bind_token.is_none());
+        let Some(login_request::Credential::Password(login)) = decoded.credential else {
+            panic!("expected password login");
+        };
+        assert_eq!(login.email, "user@example.com");
+        assert_eq!(login.password, " keep spaces ");
+    }
 }

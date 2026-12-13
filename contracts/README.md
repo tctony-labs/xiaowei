@@ -14,6 +14,8 @@
 | 输出包 | 内容与消费者 |
 | --- | --- |
 | `proto-server-rs` | 全部服务器协议，供 xw-api、NSH 移动端与桌面原生适配使用 |
+| [`proto-mobile-rs`](out/proto-mobile-rs/) | 移动端本地服务契约，供 NSH Rust 模块实现账号方法、调用 TS 连接观察器 |
+| [`proto-mobile-ts`](out/proto-mobile-ts/) | 同一份[移动契约](proto/xiaowei/mobile/account.proto)的 TS 消息和 service descriptor，供 NSH 界面使用 |
 | `proto-desktop-rs` | 桌面协议，供 Storage、Clipboard、Search 与桌面原生适配使用 |
 | `proto-agent-rs` | Agent 契约，供 xw-agent 与 xiaowei-agent 使用 |
 | `proto-llm-rs` | LLM 契约，供 Agent 的 LLM 接入使用 |

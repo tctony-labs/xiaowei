@@ -2786,6 +2786,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "proto-mobile-rs"
+version = "0.1.0"
+dependencies = [
+ "prost",
+]
+
+[[package]]
 name = "proto-server-rs"
 version = "0.1.0"
 dependencies = [
@@ -4990,11 +4997,13 @@ dependencies = [
  "log",
  "nsh-core",
  "prost",
+ "proto-mobile-rs",
  "proto-server-rs",
  "security-framework",
  "tokio",
  "uuid",
  "xiaowei-mobile",
+ "xw-gateway",
 ]
 
 [[package]]
@@ -5209,7 +5218,9 @@ dependencies = [
  "prost-types",
  "proto-agent-rs",
  "proto-desktop-rs",
+ "proto-gateway-rs",
  "proto-llm-rs",
+ "proto-mobile-rs",
  "proto-server-rs",
  "proto-testing-rs",
  "serde",

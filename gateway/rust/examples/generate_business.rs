@@ -11,7 +11,7 @@ pub mod config;
 
 fn binding_path(module: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../crates")
+        .join("../..")
         .join(module)
         .join("src/gateway_binding.rs")
 }
@@ -39,6 +39,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 pub fn generate(services: &[&str]) -> Result<String, Box<dyn Error>> {
     let sources = [
+        ("proto_mobile_rs", proto_mobile_rs::FILE_DESCRIPTOR_SET),
         ("proto_server_rs", proto_server_rs::FILE_DESCRIPTOR_SET),
         ("proto_desktop_rs", proto_desktop_rs::FILE_DESCRIPTOR_SET),
         ("proto_agent_rs", proto_agent_rs::FILE_DESCRIPTOR_SET),

@@ -44,6 +44,7 @@ flowchart LR
 - [x] Go 和 Rust 分镜像，目标是兼容升级时可独立重启 Agent。
 - [x] 整理 [Gateway 通用协议与 UDS 适配设计](2026-11-30-super-agent/gateway-uds.md)和[服务端绑定目标](2026-11-30-super-agent/server-architecture.md#服务端-rust-入口与生成目标)。同一条连接承载 Go 调 Agent、Rust 调 Llm，首版共六个方法。
 - [x] S1a 已完成[通用协议](../../../contracts/proto/gateway/protocol.proto)、三语言生成、互读和[现有适配器兼容验证](../../../gateway/tests/README.md#gateway-v1-协议兼容)。
+- [x] 在 S1a 后插入 [NSH 移动端接入](../../../mobile/README.md#应用内通信)，使用 Gateway v1 双向调用账号和连接观察器。
 - [ ] S1b 在 Gateway 接入 UDS 分帧、清单交换和双向一元调用。
 - [ ] 评审 Rust 入口、共用消息转换的包位置和会话恢复要求。早期后台试验已清理。
 
@@ -85,6 +86,8 @@ flowchart LR
 - S6 暂按内存会话估算。独立更新不保证恢复历史，若首版要求 Agent 重启后继续原对话，另拆持久化与恢复。工具、任务调度和设备协作不在首版范围内。
 
 ## Outcome
+
+2026-12-13 插入的 NSH 改造已完成。NSH 只绑定通用端点，TS 调用 Rust 的账号服务，Rust 反调 TS 通知连接状态。复用 S1a 的 Frame 与清单，现有桌面适配器保持原有协议。Gateway 测试覆盖双向嵌套、取消、关闭和异常帧，iOS 验收见[移动端记录](2026-10-25-mobile-development.md#outcome)。下一片仍为 S1b。
 
 2026-12-13 S1a 已完成。[契约生成配置](../../../contracts/generate.config.json)从同一份通用协议输出 Go、Rust、TS 三个独立包。连续两次 `just gen` 产物一致，`pnpm contracts:test` 通过 25 组样例的六向互读、截断拒绝和未知字段兼容检查，`just check` 通过。UDS 分帧和握手留在 S1b，事件仅定义协议，已有适配器未迁移。
 

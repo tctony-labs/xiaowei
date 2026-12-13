@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { createFixture } from "../../crates/xiaowei-mobile/ffi/scripts/binding-fixture.mjs";
@@ -30,6 +38,8 @@ const directory = join(root, "target/mobile-account", target);
 const app = join(directory, "app");
 const fixtureBinary = join(directory, "go-fixture");
 mkdirSync(app, { recursive: true });
+const modules = join(app, "node_modules");
+if (!existsSync(modules)) symlinkSync(join(mobile, "node_modules"), modules, "dir");
 await run("go", ["build", "-race", "-o", fixtureBinary, "./internal/httpapi/ws/testfixture"], {
   cwd: join(root, "server"),
 });

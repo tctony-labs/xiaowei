@@ -42,7 +42,7 @@
 
 内部 crate 的目录与 Cargo 包名一致；`napi/` 目录中的 Cargo 包使用所属入口名加 `-napi`。App 通过 `xiaowei-*` 的公开接口使用能力，功能入口依赖 `xw-*`，业务实现与支撑模块不反向依赖 App 或功能入口。`xw-platform` 是通用平台能力，任意有需要的 Rust 模块均可直接依赖。
 
-移动功能入口为 `xiaowei-mobile`，独立承担能力组合、运行时和资源生命周期；`xiaowei-mobile/ffi` 的 Cargo 包名为 `xiaowei-mobile-ffi`，提供 UniFFI Swift／Kotlin 绑定。NSH 移动端的专属适配层位于 [`mobile/rust/`](../mobile/rust/)（Cargo 包名 `xiaowei-mobile-nsh`，加入根 Cargo workspace），接入 NSH TSX 界面，维护移动账号编排与平台安全存储。共享业务实现继续属于 xw-*；移动入口直接使用共享核心。
+移动功能入口为 `xiaowei-mobile`，独立承担能力组合、运行时和资源生命周期；`xiaowei-mobile/ffi` 的 Cargo 包名为 `xiaowei-mobile-ffi`，提供 UniFFI Swift／Kotlin 绑定。NSH 移动端的专属适配层位于 [`mobile/rust/`](../mobile/rust/)（Cargo 包名 `xiaowei-mobile-nsh`，加入根 Cargo workspace），通过 [Gateway 双向调用](../mobile/README.md#应用内通信)接入 NSH TSX 界面，维护移动账号编排与平台安全存储。共享业务实现继续属于 xw-*；移动入口直接使用共享核心。
 
 ## 目录与职责
 

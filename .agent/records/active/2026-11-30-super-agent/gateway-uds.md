@@ -12,13 +12,14 @@ Gateway Core 负责本地注册、路由、授权和执行。通用协议描述�
 
 | 接入方式 | 消息如何传递 | 本次范围 |
 | --- | --- | --- |
+| [NSH（进程内 FFI）](../../../../mobile/README.md#应用内通信) | 每次传递一个完整 PB Frame，无长度前缀 | 已接入清单、双向一元调用和取消 |
 | Node-API（FFI） | 函数参数和回调 | 沿用已有实现 |
 | MessagePort、Electron IPC | 消息对象 | 沿用已有实现 |
 | UDS（SOCK_STREAM） | 每个 PB Frame 前加 4 字节长度 | S1b 做分帧、清单交换和一元调用，S2 做流和取消 |
 
 S1a 定义完整的通用消息，包括事件订阅、投递和退订。事件的 UDS 运行时后续按需实现。在实现之前，UDS 端点不公布事件。已有适配器可按需复用公共类型，无需把每次调用封装成完整 Frame。
 
-首版计划仅新增 UDS transport。TCP 和 WebSocket（WS）列为 Gateway 后续可选的 transport，本次均不实现。TCP 可复用 UDS 的长度前缀分帧逻辑，WebSocket 可用一条二进制消息承载一个 PB Frame。
+服务端首版仅新增 UDS transport。TCP 和 WebSocket（WS）列为 Gateway 后续可选的 transport，本次均不实现。TCP 可复用 UDS 的长度前缀分帧逻辑，WebSocket 可用一条二进制消息承载一个 PB Frame。
 
 ### 现有适配器的兼容边界
 

@@ -14,3 +14,6 @@ pub use rpc::{CancelHandle, Rpc};
 
 #[cfg(feature = "napi")]
 pub mod napi;
+
+#[cfg(feature = "nsh")]
+pub mod nsh;

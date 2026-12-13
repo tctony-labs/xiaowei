@@ -1,6 +1,6 @@
 # Gateway TypeScript
 
-本模块提供 TS host／client、typed 绑定及 TS ↔ Rust napi／Worker MessagePort／Electron IPC 通信适配层。共同调用语义与线协议见 [Gateway 架构与运行机制](../../docs/gateway.md)，产品装配见 [main README](../../desktop/src/main/README.md#gateway-装配与生命周期)，页面调用见 [renderer README](../../desktop/src/renderer/README.md#gateway-业务调用)。
+本模块提供 TS host／client、typed 绑定及 TS ↔ Rust NSH／napi、Worker MessagePort／Electron IPC 通信适配层。共同调用语义与线协议见 [Gateway 架构与运行机制](../../docs/gateway.md)，产品装配见 [main README](../../desktop/src/main/README.md#gateway-装配与生命周期)，页面调用见 [renderer README](../../desktop/src/renderer/README.md#gateway-业务调用)。
 
 ## 调用与绑定
 
@@ -33,6 +33,12 @@ TS 编码前限制对象节点数、深度及字符串／bytes 预算，防止�
 事件投递由 `DeliveryQueue` 异步启动：存在 `globalThis.setImmediate` 时使用它进入 Node 事件循环，避免 Electron 原生回调缺少微任务检查点时通知滞留；浏览器无该 API 时使用 `queueMicrotask`，共享入口不导入 Node 模块。业务直接 publish，不需要包装回调。Ordered／Coalesce／Drop 仍按每个订阅的待投递队列生效；调度前取消订阅或移除 owner 会清理待投递消息。此调度不承诺与其他任务的跨队列顺序或固定毫秒延迟。
 
 上下文使用私有 WeakMap 校验，反序列化对象或复制 trusted 字段无效；client transport 不接受 caller 元数据。
+
+## NSH 通信适配层
+
+[`xiaowei-gateway/nsh`](src/nsh/index.ts) 供 NSH 直接打包 TS 源码，不依赖 Node 或 Electron。`connectNsh(open, handlers)` 向同一 App 内的 Rust 端点发送 hello，读取 ready 后返回 `client` 和 `close`。用 `bindHandlers` 提供 Rust 可调用的 TS 方法，用 `bindClient` 调用 Rust。接收循环持续读取下一帧，允许 handler 在答复前发起嵌套调用。
+
+当前支持双向一元调用与取消。每个界面实例持有独立端点，销毁时调用 `close()`。用法见[移动端装配](../../mobile/src/gateway.ts)。
 
 ## TS ↔ Rust napi 通信适配层
 

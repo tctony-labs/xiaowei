@@ -6,14 +6,21 @@ pub struct BindingModule {
 #[rustfmt::skip]
 pub const MODULES: &[BindingModule] = &[
     BindingModule {
-        name: "xiaowei-rust/napi",
+        name: "mobile/rust",
+        services: &[
+            "xiaowei.mobile.Account",
+            "xiaowei.mobile.ConnectionObserver",
+        ],
+    },
+    BindingModule {
+        name: "crates/xiaowei-rust/napi",
         services: &[
             "xiaowei.server.Auth",
             "xiaowei.server.Health",
         ],
     },
     BindingModule {
-        name: "xiaowei-agent",
+        name: "crates/xiaowei-agent",
         services: &[
             "xiaowei.agent.Agent",
             "xiaowei.desktop.Settings",
@@ -22,7 +29,7 @@ pub const MODULES: &[BindingModule] = &[
         ],
     },
     BindingModule {
-        name: "xw-search",
+        name: "crates/xw-search",
         services: &[
             "xiaowei.desktop.Search",
             "xiaowei.desktop.App",
@@ -30,7 +37,7 @@ pub const MODULES: &[BindingModule] = &[
         ],
     },
     BindingModule {
-        name: "xw-clipboard",
+        name: "crates/xw-clipboard",
         services: &[
             "xiaowei.desktop.Settings",
             "xiaowei.desktop.Storage",
@@ -40,7 +47,7 @@ pub const MODULES: &[BindingModule] = &[
         ],
     },
     BindingModule {
-        name: "xw-storage",
+        name: "crates/xw-storage",
         services: &[
             "xiaowei.desktop.System",
             "xiaowei.desktop.Shortcuts",

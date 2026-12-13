@@ -4,18 +4,18 @@ Gateway 是通用的模块通信机制，提供 TS host／client、Rust registry
 
 ## 依赖方向
 
-**桌面 App 依赖 Gateway，Gateway 的运行时代码不依赖小微桌面端的任何组件。** Gateway 核心独立于宿主环境。各宿主按需选择适配器，例如通过 Node-API 接入 Rust 模块、通过 MessagePort 接入 Worker，或通过 Electron IPC 连接主进程和渲染进程。
+**桌面 App 依赖 Gateway，Gateway 的运行时代码不依赖小微桌面端的任何组件。** Gateway 核心独立于宿主环境。各宿主按需选择适配器，例如通过 [NSH](../mobile/README.md#应用内通信) 或 Node-API 接入 Rust 模块、通过 MessagePort 接入 Worker，或通过 Electron IPC 连接主进程和渲染进程。
 
 桌面集成测试会加载桌面组件，业务绑定生成工具会读取桌面契约。这些开发期依赖不进入 Gateway 核心的运行时依赖链。
 
 ## 工程入口
 
 - [`ts/`](ts/README.md)：npm 包 `xiaowei-gateway`。默认入口提供 client、协议和绑定，`/host` 提供宿主管理；两者不依赖 Node／Electron。`/rust-napi` 提供使用 Node Buffer 的 Rust napi 接入，`/worker-host` 与 `/worker` 提供 Node worker 两侧接入，`/electron`、`/preload`、`/renderer` 分别提供 Electron 各侧接入。
-- [`rust/`](rust/README.md)：crate `xw-gateway`，默认纯 Rust；显式开启 `napi` feature 才编译 napi 通信适配层。
+- [`rust/`](rust/README.md)：crate `xw-gateway`，默认纯 Rust；按需开启 `nsh` 或 `napi` feature 编译对应的通信适配层。
 - 客户端通过 [xw-api](../crates/xw-api/README.md) 访问服务端的 HTTP／WebSocket 接口；[服务端接入](../server/internal/httpapi/)负责实现接口与网络协议，按连接校验账号身份。
 - [`tests/`](tests/README.md)：跨语言、原生模块和 Electron 验收入口。
 
-TS 类型入口指向源码，工作区消费者必须通过 `source` 条件加载源码，Node 同时配置 TS loader。默认 import 的 `dist/` 入口保留给本包构建产物验收。
+移动端通过 `xiaowei-gateway/nsh` 直接加载 TS 源码。其他 TS 类型入口指向源码，工作区消费者必须通过 `source` 条件加载源码，Node 同时配置 TS loader。默认 import 的 `dist/` 入口保留给本包构建产物验收。
 
 ## 接入约定
 

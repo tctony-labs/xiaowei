@@ -1,5 +1,33 @@
+import { create } from "@bufbuild/protobuf";
+import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { batch, cleanup, effect, lifecycle, platform, signal } from "nsh";
-import { AccountSession, type AccountView, type Action, type LinkStatus } from "xiaowei-mobile-nsh";
+import {
+  AccountAction,
+  AccountOperationSchema,
+  type AccountView,
+  type ConnectionSnapshot,
+  ConnectionStatus,
+  LoginRequestSchema,
+} from "proto-mobile-ts";
+import { openGateway } from "../gateway";
+import type { ConnectionStatus as LinkStatus } from "../ui/account";
+
+type Gateway = Awaited<ReturnType<typeof openGateway>>;
+
+function linkStatus(status: ConnectionStatus): LinkStatus {
+  switch (status) {
+    case ConnectionStatus.CONNECTING:
+      return "connecting";
+    case ConnectionStatus.CONNECTED:
+      return "connected";
+    case ConnectionStatus.RECONNECTING:
+      return "reconnecting";
+    case ConnectionStatus.DISCONNECTED:
+      return "disconnected";
+    default:
+      throw new Error("Unknown connection status");
+  }
+}
 
 type Phase = "starting" | "signedOut" | "signedIn" | "unavailable";
 
@@ -11,7 +39,7 @@ export function createAccountStore() {
   const busy = signal(false);
   const connection = signal<LinkStatus>("disconnected");
 
-  let session: AccountSession | undefined;
+  let gateway: Gateway | undefined;
   let active = false;
   let ready = false;
   let pausePending = false;
@@ -19,8 +47,8 @@ export function createAccountStore() {
   let transition = Promise.resolve();
   let maintenance: ReturnType<typeof setTimeout> | undefined;
   let revalidate = false;
-  let connectedGeneration: number | undefined;
-  let rejectedGeneration: number | undefined;
+  let connectedGeneration: bigint | undefined;
+  let rejectedGeneration: bigint | undefined;
 
   function apply(view: AccountView) {
     batch(() => {
@@ -33,6 +61,7 @@ export function createAccountStore() {
       ) {
         connection.set("connecting");
       }
+      server.set(view.server);
       email.set(view.email ?? "");
       error.set(view.error ?? "");
       phase.set(view.email ? "signedIn" : "signedOut");
@@ -44,18 +73,18 @@ export function createAccountStore() {
       return;
     }
     if (active) {
-      schedule(view.nextMaintenanceAtMs);
+      schedule(Number(view.nextMaintenanceAtMs));
     }
   }
 
   function schedule(at: number) {
     clearTimeout(maintenance);
     const delay = at ? Math.max(1000, Math.min(at - Date.now(), 86_400_000)) : 30_000;
-    maintenance = setTimeout(() => void perform("maintain"), delay);
+    maintenance = setTimeout(() => void perform(AccountAction.MAINTAIN), delay);
   }
 
-  async function run(action: (current: AccountSession) => Promise<AccountView>) {
-    if (!session || !active || !ready || busy()) {
+  async function run(action: (current: Gateway["account"]) => Promise<AccountView>) {
+    if (!gateway || !active || !ready || busy()) {
       return;
     }
     clearTimeout(maintenance);
@@ -64,13 +93,13 @@ export function createAccountStore() {
       error.set("");
     });
     try {
-      const view = await action(session);
+      const view = await action(gateway.account);
       if (!closed) {
         apply(view);
       }
-    } catch (failure) {
+    } catch {
       if (active && !closed) {
-        error.set(failure instanceof Error ? failure.message : "操作未完成，请重试");
+        error.set("操作未完成，请重试");
         if (email()) {
           schedule(0);
         }
@@ -79,56 +108,45 @@ export function createAccountStore() {
       busy.set(false);
       if (revalidate && ready && active && !closed) {
         revalidate = false;
-        void perform("forceRestore");
+        void perform(AccountAction.FORCE_RESTORE);
       }
     }
   }
 
-  function perform(action: Action) {
+  function perform(action: AccountAction) {
     if (email()) {
-      return run((current) => current.perform(action));
+      return run((current) => current.perform(create(AccountOperationSchema, { action })));
     }
     return Promise.resolve();
   }
 
-  async function observe(current: AccountSession) {
-    try {
-      while (!closed) {
-        const update = await current.nextConnection();
-        if (!update || closed) {
-          return;
-        }
-        // pause() clears the target. Its snapshot may arrive after the app becomes active.
-        if (pausePending && update.status === "disconnected" && !update.rejected) {
-          pausePending = false;
-          continue;
-        }
-        if (!active || !ready) {
-          continue;
-        }
-        pausePending = false;
-        const previousStatus = connection();
-        connection.set(update.status);
+  function observe(update: ConnectionSnapshot) {
+    if (closed) return;
+    const status = linkStatus(update.status);
+    // pause() clears the target. Its snapshot may arrive after the app becomes active.
+    if (pausePending && status === "disconnected" && !update.rejected) {
+      pausePending = false;
+      return;
+    }
+    if (!active || !ready) {
+      return;
+    }
+    pausePending = false;
+    const previousStatus = connection();
+    connection.set(status);
 
-        if (update.rejected && rejectedGeneration !== update.generation) {
-          rejectedGeneration = update.generation;
-          if (busy()) {
-            revalidate = true;
-          } else {
-            void perform("forceRestore");
-          }
-        } else if (update.status === "connected") {
-          if (connectedGeneration !== undefined && previousStatus !== "connected" && !busy()) {
-            void perform("restore");
-          }
-          connectedGeneration = update.generation;
-        }
+    if (update.rejected && rejectedGeneration !== update.generation) {
+      rejectedGeneration = update.generation;
+      if (busy()) {
+        revalidate = true;
+      } else {
+        void perform(AccountAction.FORCE_RESTORE);
       }
-    } catch {
-      if (active && !closed) {
-        connection.set("disconnected");
-        error.set("暂时无法读取连接状态，请重试");
+    } else if (status === "connected") {
+      if (connectedGeneration !== undefined && previousStatus !== "connected" && !busy()) {
+        void perform(AccountAction.RESTORE);
       }
+      connectedGeneration = update.generation;
     }
   }
 
@@ -138,25 +156,24 @@ export function createAccountStore() {
         return;
       }
       try {
-        if (!session) {
-          session = await AccountSession.open();
+        if (!gateway) {
+          const opened = await openGateway(observe);
           if (closed) {
-            await session.close();
+            await opened.close();
             return;
           }
-          server.set(session.server());
-          void observe(session);
+          gateway = opened;
         }
         if (!active) {
           return;
         }
         // Observe connection changes while Rust restores the saved target.
         ready = true;
-        const view = await session.activate();
+        const view = await gateway.account.activate(create(EmptySchema));
         if (!closed) {
           apply(view);
           if (active && view.email && !view.error) {
-            void perform("restore");
+            void perform(AccountAction.RESTORE);
           }
         }
       } catch {
@@ -184,12 +201,11 @@ export function createAccountStore() {
       revalidate = false;
       connectedGeneration = undefined;
       clearTimeout(maintenance);
-      session?.cancel();
       pausePending = true;
       connection.set("connecting");
       transition = transition.then(async () => {
         try {
-          await session?.pause();
+          await gateway?.account.pause(create(EmptySchema));
         } catch {
           console.warn("Account suspension failed");
         }
@@ -201,12 +217,9 @@ export function createAccountStore() {
     closed = true;
     active = false;
     clearTimeout(maintenance);
-    session?.cancel();
-    void transition
-      .then(() => session?.close())
-      .catch(() => {
-        console.warn("Account shutdown failed");
-      });
+    void gateway?.close().catch(() => {
+      console.warn("Account shutdown failed");
+    });
   });
 
   return {
@@ -218,10 +231,16 @@ export function createAccountStore() {
     connection,
     login: (address: string, password: string) =>
       run((current) =>
-        current.login(address, password, platform.os === "ios" ? "iPhone" : "Android"),
+        current.login(
+          create(LoginRequestSchema, {
+            email: address,
+            password,
+            deviceName: platform.os === "ios" ? "iPhone" : "Android",
+          }),
+        ),
       ),
-    retry: () => (ready ? perform("restore") : activate()),
-    logout: () => perform("logout"),
+    retry: () => (ready ? perform(AccountAction.RESTORE) : activate()),
+    logout: () => perform(AccountAction.LOGOUT),
   };
 }
 

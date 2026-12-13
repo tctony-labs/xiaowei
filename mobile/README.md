@@ -8,6 +8,13 @@ iOS 使用 Keychain，Android 使用 Keystore 支撑的加密存储。首次启�
 
 移动端界面源码位于 `mobile/src/`，入口为 `mobile/App.tsx`；通用 UI 及展示逻辑放在 `mobile/src/ui/` 下，按功能组织。桌面账号界面通过 `@xiaowei/mobile/ui/account` 共用其中的纯 TypeScript 函数。NSH 专属 Rust 适配层位于 `mobile/rust/`（包名 `xiaowei-mobile-nsh`）。
 
+## 应用内通信
+
+[TS 入口](src/gateway.ts)和 [Rust 入口](rust/src/lib.rs)共用一个进程内 Gateway。NSH 只绑定 `GatewayEndpoint` 的 `open`、`send`、`receive` 和 `close`。新增业务方法时，在[移动契约](../contracts/proto/xiaowei/mobile/)声明，新增 service 时也将全名加入 [mobile/rust 的绑定配置](../gateway/rust/business_binding_config.rs)。执行 `just gen` 后，在服务提供方注册 handler，在调用方使用生成类型和 Gateway client。无需为业务方法添加 NSH 宏。
+
+- TS 调用 Rust 的 `Account`。移动端使用单服务器，前后台切换分别调用 `Activate` 和 `Pause`。[Rust 账号模块](rust/src/account.rs)为登录补齐本机设备 ID，将请求转换成 `xiaowei.server.LoginRequest` 交给 `xiaowei-mobile`。会话令牌留在 Rust 侧。
+- [Rust 观察器](rust/src/gateway.rs)从共享客户端订阅连接状态，反向调用 TS 的 `ConnectionObserver.Changed`，等 TS 确认后再取下一条。界面销毁时关闭端点并停止订阅。
+
 ## 准备
 
 安装仓库使用的 Node.js、pnpm、just 和 rustup 后，在仓库根运行 `just ios` 或 `just android`。两个入口都会执行 `just prepare`，按需安装当前平台的 Rust 编译目标和 NSH 原生宿主。再次运行时复用已安装的工具。
@@ -63,7 +70,8 @@ import "./tests/ChatFixture";
 
 ```sh
 nsh check mobile
-cargo test -p xiaowei-mobile --locked
+pnpm exec tsgo --noEmit -p mobile/tsconfig.json
+cargo test -p xiaowei-mobile -p xiaowei-mobile-nsh --locked
 node mobile/tests/verify-account.mjs --target ios --device <模拟器 UDID>
 node mobile/tests/verify-account.mjs --target android --device <设备 ID>
 ```

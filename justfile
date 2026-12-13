@@ -11,6 +11,7 @@ prepare:
     changed=false
     for file in pnpm-lock.yaml pnpm-workspace.yaml package.json \
         contracts/out/proto-desktop-ts/package.json contracts/out/proto-gateway-ts/package.json \
+        contracts/out/proto-mobile-ts/package.json \
         gateway/ts/package.json gateway/tests/package.json desktop/package.json \
         mobile/package.json packages/*/package.json crates/*/napi/package.json; do
         if [ ! -f "$stamp" ] || [ "$file" -nt "$stamp" ]; then

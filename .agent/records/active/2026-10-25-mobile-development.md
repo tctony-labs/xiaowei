@@ -54,8 +54,8 @@ iOS 对话界面与后续联调进度见 [Super Agent](2026-11-30-super-agent.md
 | 能力 | 分工 | 接入边界 |
 | --- | --- | --- |
 | 登录与账号界面 | NSH TSX | 共用 UI 放在 `mobile/src/ui/`。桌面经 `@xiaowei/mobile/ui/account` 复用邮箱规范化、提交条件及连接状态判断 |
-| Rust 业务与 TSX 调用 | `nshm` 薄模块依赖 `xiaowei-mobile` → `xw-api` | 由 NSH 从 Rust 签名生成 TS 声明；复用 HTTPS、认证 WS、账号会话、取消、订阅和关闭语义 |
-| 消息与 API | 现有 proto 为唯一来源 | TSX 若直接消费业务消息，复用现有 TypeScript 生成入口并验证 NSH 打包兼容性 |
+| Rust 业务与 TSX 调用 | `xiaowei-mobile-nsh` → `xiaowei-mobile` → `xw-api` | NSH 从 Rust 签名生成通用端点声明，TS 与 Rust 在端点上双向调用 Gateway 服务 |
+| 消息与 API | [移动契约](../../../contracts/proto/xiaowei/mobile/account.proto)生成 `proto-mobile-ts` 和 `proto-mobile-rs` | 本地账号接口按各端需求定义，Rust 移动账号层将登录参数转换为共享的 `xiaowei.server.LoginRequest` |
 | 安全存储 | iOS Keychain；Android Keystore 支撑的加密存储 | NSH 新装后创建设备 ID，保存本次登录的会话；分别验证读写、访问条件、备份与失效行为 |
 | 扫码与生命周期 | NSH 生命周期信号和平台能力 | 验证后台取消、清理及前台恢复；扫码阶段单独验证相机权限与取消，按需接入平台适配 |
 | 加密与配对 | 共享 Rust 实现 | 后续由移动模块组合，初始化端与协议决策见单服务器总体方案 |
@@ -66,7 +66,7 @@ NSH 工程位于 `mobile/`，`App.tsx` 挂载两端共用的界面，业务源�
 
 已明确的职责是：Gateway 负责同一个 App 内的跨进程和跨模块代理，xwapi 负责客户端／服务端契约与 HTTP／WS 通道，Account 负责账号与会话生命周期。桌面 UI／TS 业务通过 Gateway 使用 Rust 提供方；共享 Rust 内部的 account 直接调用 api，无需绕行桌面 Gateway，也不需要认证调用接口注入。
 
-用户明确要求梳理 AccountService：多端共同需要的认证操作与会话维护下沉 Rust，桌面继续自行维护登录态，要求与迁移前行为 100% 兼容。共享 account 只处理当前账号的登录、退出、传入会话的校验与连接维护，不提供存储或存储接口；各端自行加载、保存和提交登录态。桌面的服务器集合、选择、退出全部、UI 聚合快照与 Gateway 注册不进入共享核心，既有 AccountService／AccountStore 保留上述职责。移动端仍可按自身需要接入本地 Gateway，但 xwapi 和共享会话核心均不依赖它。
+用户明确要求梳理 AccountService：多端共同需要的认证操作与会话维护下沉 Rust，桌面继续自行维护登录态，要求与迁移前行为 100% 兼容。共享 account 只处理当前账号的登录、退出、传入会话的校验与连接维护，不提供存储或存储接口；各端自行加载、保存和提交登录态。桌面的服务器集合、选择、退出全部、UI 聚合快照与 Gateway 注册不进入共享核心，既有 AccountService／AccountStore 保留上述职责。移动端通过 NSH 接入本地 Gateway，xwapi 和共享会话核心均不依赖它。
 
 共享实现放在 `xw-api` crate，网络客户端与 `account` 会话模块在内部按职责组织。桌面现有 `xiaowei-rust/napi` 依赖该 crate 并提供 Gateway handlers 与 endpoint，由 main 通过既有 napi 接入 Gateway；移动端由独立功能模块组合网络与会话能力。职责拆分与桌面验证维护在 [客户端 Rust 迁移方案](2026-10-25-mobile-development/client-rust-migration.md)，移动模块当前说明维护在包内文档。网络迁移、会话提取及移动模块的前置成果直接复用；NSH 接入、配对及通用同步按剩余切片推进。
 
@@ -83,7 +83,7 @@ Rust 业务核心可由 Swift 和 Android 共用，但需要显式的外部接�
 | Java | 优先通过薄 Kotlin facade 调用相同绑定 | 对外提供 Java 易用的 callback／future，避免直接暴露 suspend；若要求纯 Java 则另外评估 JNI，不把 Java 视为官方 Kotlin 后端的同等直接支持 |
 | 桌面 TS | 既有 napi 薄适配 | 继续调用同一纯 Rust 核心，不为统一绑定而替换桌面本地通信 |
 
-移动功能模块组合 xw-api 网络与 account 会话模块的操作、结果和必要通知，管理自己的运行时与资源；FFI 仅适配该模块的公开 API。Rust 的泛型、借用、锁和内部 Tokio future 不原样暴露给 Swift／JVM；边界转换为受支持的数据类型和拥有明确生命周期的句柄。移动绑定不暴露 App 内部 Gateway 的 registry、owner 或调用上下文，业务消息仍以 proto 为唯一声明来源；具体接口与资源语义见[统一接口](../../../crates/xiaowei-mobile/docs/interfaces.md)，未来移动端自身的 Gateway 接入另按内部通信需求设计。
+移动功能模块组合 xw-api 网络与 account 会话模块的操作、结果和必要通知，管理自己的运行时与资源；FFI 仅适配该模块的公开 API。Rust 的泛型、借用、锁和内部 Tokio future 不原样暴露给 Swift／JVM；边界转换为受支持的数据类型和拥有明确生命周期的句柄。移动绑定不暴露 App 内部 Gateway 的 registry、owner 或调用上下文，业务消息仍以 proto 为唯一声明来源；具体接口与资源语义见[统一接口](../../../crates/xiaowei-mobile/docs/interfaces.md)，NSH 应用内部通信见[移动端装配](../../../mobile/README.md#应用内通信)。
 
 绑定前置已验证下列库层语义，App 的平台验证结果与边界另见 Outcome：
 
@@ -139,6 +139,8 @@ iOS 模拟器的 NSH 宿主最初缺少应用标识，读取 Keychain 返回 `-3
 NSH 登录及连接已完成双平台真机验收。下一片为 03 的单服务器方案与协议定案，初始化端仍待评估。[实施顺序与任务拆分](../../plans/2026-10-25-mobile-development/00-implementation-order.md)
 
 ## Outcome
+
+2026-12-13 [NSH 账号通信](../../../mobile/README.md#应用内通信)已迁移到 Gateway。iPhone 17 Pro 模拟器上的 3 项回归通过，包括错误密码、登录、认证连接状态回传、凭据轮换、重开恢复、退出，以及两项模拟对话用例。Rust 测试覆盖本机设备 ID、密码首尾空格和非法操作枚举。此次没有重新验收 Android 或真机。
 
 已交付的前置成果为纯 Rust xw-api 及 account 会话模块、桌面既有 Gateway／napi 接入、xiaowei-mobile 功能模块与 Swift／Kotlin 绑定。迁移与验证证据分别见[客户端 Rust 迁移](2026-10-25-mobile-development/client-rust-migration.md#outcome)和[移动接入结果](2026-10-25-mobile-development/mobile-module-interface.md#outcome)。
 
