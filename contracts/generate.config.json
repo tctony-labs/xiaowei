@@ -1,12 +1,7 @@
 {
   "sources": {
     "gateway/protocol.proto": ["proto-gateway-go", "proto-gateway-rs", "proto-gateway-ts"],
-    "xiaowei/server/**": [
-      "proto-server-rs",
-      "proto-server-go",
-      "proto-desktop-ts",
-      "proto-server-swift"
-    ],
+    "xiaowei/server/**": ["proto-server-rs", "proto-server-go", "proto-desktop-ts"],
     "xiaowei/desktop/**": ["proto-desktop-rs", "proto-desktop-ts"],
     "xiaowei/agent.proto": ["proto-agent-rs", "proto-desktop-ts"],
     "xiaowei/llm/**": ["proto-llm-rs", "proto-desktop-ts"],

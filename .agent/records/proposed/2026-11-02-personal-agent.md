@@ -142,7 +142,7 @@ Quick Chat 拟成为云端实例的快捷入口，与手机访问用户有权使
 | [Go 服务端](../../../server/README.md) | 提供账号、设备会话、网络与持久化基础；增加实例、成员关系、协调与任务业务 |
 | [Agent Core](../../../crates/xw-agent/README.md) 与 [Agent Chat](../archived/2026-09-28-agent-chat.md) | 复用有效的会话、工具循环、历史与交互机制，作为 Worker 和本地 Chat 的执行基础；不同宿主的接入仍需设计 |
 | [Quick Chat](../../../desktop/docs/quick-chat.md) | 从现有本地聊天入口调整为云端实例入口，支持明确目标实例；本地聊天另有承载位置 |
-| [iOS App](../../../ios/README.md) 与 [移动接入](../../../ios/docs/development.md) | 复用现有 SwiftUI、登录及共享网络基础，增加 Personal Agent 交互和所选手机 Worker 能力 |
+| [NSH App](../../../mobile/README.md) 与 [移动接入](../../../crates/xiaowei-mobile/README.md) | 复用现有 TSX 界面、登录及共享网络基础，增加 Personal Agent 交互和所选手机 Worker 能力 |
 | [xwapi](../../../docs/xwapi.md) | 提供客户端访问服务器的现有基础，后续扩展所需业务接入 |
 
 现有本地 Agent、账号和网络连接不等于多实例、共享使用或跨端 Worker 已经实现。服务器与手机的模型、工具及运行资源如何接入，需要按实际能力评估，不能直接将 Electron／napi 装配视为跨平台实现。

@@ -6,9 +6,7 @@
 
 共享 xw-api 网络与 account 会话核心、桌面接入、xiaowei-mobile 功能模块和 Swift／Kotlin 绑定已完成。现有入口和资源语义见[移动模块](../../../crates/xiaowei-mobile/README.md)与[绑定说明](../../../crates/xiaowei-mobile/ffi/README.md)。NSH 经 `nshm` 薄模块复用 Rust 核心，双平台的构建与运行独立验收。
 
-01 已交付根 `ios/` SwiftUI App、静态绑定 framework、共享 scheme、原生打包和 XCTest／UI 测试入口；按默认 iOS 17 实施。模拟器 26.3.1／18.3.1 的隔离 HTTP／WS、取消、账号检查点和资源清理均通过，真机 iPhone 15 Plus／iOS 26.5 的公开 HTTPS 与生命周期通过。真机局域网 fixture 按用户要求跳过，不将其计为通过；完整证据见 [record Outcome](../../records/active/2026-10-25-mobile-development.md#outcome)，接入说明见 [iOS](../../../ios/README.md)。
-
-02 已完成 Swift 契约、账号 UI、Keychain 与约定验收，包含真机真实密码登录、认证 WSS 和结束进程后的自动恢复；证据见 [record Outcome](../../records/active/2026-10-25-mobile-development.md#outcome)，当前行为见 [iOS 开发说明](../../../ios/docs/development.md#账号与平台持久化)。
+01、02 的 SwiftUI 工程及 Swift 服务器协议包已移除，历史验收见 [record Outcome](../../records/active/2026-10-25-mobile-development.md#outcome)。当前入口见 [NSH App](../../../mobile/README.md)。
 
 NSH 通过 `just ios` 与 `just android` 在两端真机完成登录和认证连接。[验收结果](../../records/active/2026-10-25-mobile-development.md#nsh-工程与登录)
 

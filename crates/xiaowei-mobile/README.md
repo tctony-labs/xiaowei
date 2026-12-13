@@ -2,7 +2,7 @@
 
 iOS 与 Android 共用的 Rust 功能入口。当前组合 `xw-api` 的网络与账号会话能力，提供统一客户端、账号操作句柄、普通 API 调用、连接订阅、取消和关闭。模块负责运行时与资源生命周期；可复用业务规则仍在 `xw-*`，不依赖 UniFFI、Swift、JVM、Gateway 或桌面。
 
-[NSH App](../../mobile/README.md) 通过 [`mobile/rust/`](../../mobile/rust/)（`xiaowei-mobile-nsh`）复用本模块，由 NSH 适配层处理账号会话、安全存储和平台生命周期。[SwiftUI App](../../ios/README.md) 通过 [UniFFI](ffi/README.md) 调用本模块。
+[NSH App](../../mobile/README.md) 通过 [`mobile/rust/`](../../mobile/rust/)（`xiaowei-mobile-nsh`）复用本模块，由 NSH 适配层处理账号会话、安全存储和平台生命周期。
 
 ## 准备与验证
 

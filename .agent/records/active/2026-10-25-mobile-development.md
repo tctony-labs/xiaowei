@@ -45,7 +45,7 @@ iOS 对话界面与后续联调进度见 [Super Agent](2026-11-30-super-agent.md
 
 - [服务器建设事项](2026-10-11-server-development.md) 已交付统一 HTTP／WS API、设备会话、桌面服务器切换和连接恢复；收藏上传与同步不在该事项范围。
 - [xwapi](../../../docs/xwapi.md)、[服务端契约](../../../contracts/proto/xiaowei/server/README.md) 和 [WebSocket 接入](../../../server/docs/websocket.md) 是客户端接入的现有依据。
-- [契约工程](../../../contracts/README.md) 已生成 TS、Rust、Go 和 Swift 服务器业务消息。Swift／Kotlin 绑定使用 UniFFI。移动端直接使用 xwapi。
+- [契约工程](../../../contracts/README.md) 生成 TS、Rust、Go 服务器业务消息。NSH 移动端通过 Rust 使用 `proto-server-rs` 和 xwapi。Swift／Kotlin 的独立库绑定使用 UniFFI。
 
 ### NSH 移动技术栈
 
@@ -146,9 +146,11 @@ NSH 登录及连接已完成双平台真机验收。下一片为 03 的单服务
 
 随后用户要求 br-merge 并继续 02：01 提交为 `a2d45e2`，合并至包含两项桌面修复的 develop，结果为 `1a7674a`；atlas 保留并恢复至合并结果，合并后 just check 通过。02 实施期间的新增改动未提交。
 
+2026-12-13 移除旧 SwiftUI 工程、专用打包脚本及 Swift 服务器协议生成包。保留共享业务协议和独立的 UniFFI 绑定。三端编解码、Swift／Kotlin 绑定、iOS 库编译链接及 iPhone 17 Pro 模拟器上的 3 项账号和对话测试通过。当前入口见 [NSH App](../../../mobile/README.md)。下方 01、02 保留原生方案的历史验收结果。
+
 ### 01 iOS 工程与运行基线
 
-已交付原生 SwiftUI App、共享 scheme、静态 Swift 绑定 framework、Rust XCFramework 打包与统一准备／运行验证入口。AppModel 按同一串行任务链交接前台、后台及 shutdown，取消请求、停止订阅、等待 Rust 清理并隔离迟到结果；关闭后的客户端可以重建。当前说明见 [iOS 开发与验证](../../../ios/docs/development.md)，本片 Plan 已删除。
+已交付原生 SwiftUI App、共享 scheme、静态 Swift 绑定 framework、Rust XCFramework 打包与统一准备／运行验证入口。AppModel 按同一串行任务链交接前台、后台及 shutdown，取消请求、停止订阅、等待 Rust 清理并隔离迟到结果；关闭后的客户端可以重建。
 
 用户于本轮明确允许跳过真机到 Mac 的局域网 fixture。因此本片真机范围收窄为签名／安装／启动、公开 HTTPS、前后台与停止后重建；隔离 HTTP／WS、取消、账号检查点和连接关闭仍由模拟器实际验证。真机局域网权限允许／拒绝、认证 WS 和实际请求取消没有通过验收，不能由模拟器结果替代。
 
@@ -167,7 +169,7 @@ NSH 登录及连接已完成双平台真机验收。下一片为 03 的单服务
 
 ### 02 Swift 契约、账号与平台登录态
 
-已实现唯一 Swift 服务器契约输出及 descriptor 方法常量、精确 SwiftProtobuf 1.39.0 依赖与解析锁、密码登录表单、真实 Keychain store 和 AccountSession 平台编排。产品仍用单个 MobileClient。会话采用用户确认的 AfterFirstUnlockThisDeviceOnly，不增加 App 锁或 Face ID；当前行为和持久化／取消／重连边界统一维护在 [iOS 开发说明](../../../ios/docs/development.md#账号与平台持久化)。验收完成后按用户要求进入 br-merge 提交与合并流程。
+已实现唯一 Swift 服务器契约输出及 descriptor 方法常量、精确 SwiftProtobuf 1.39.0 依赖与解析锁、密码登录表单、真实 Keychain store 和 AccountSession 平台编排。产品仍用单个 MobileClient。会话采用用户确认的 AfterFirstUnlockThisDeviceOnly，不增加 App 锁或 Face ID。验收完成后按用户要求进入 br-merge 提交与合并流程。
 
 实际 UI 验收复现并修复了账号句柄关闭误断已提交连接：Rust 回归测试先证实 generation 从 1 错误重置为 2，再验证关闭只结算隔离操作、连接继续由 MobileClient 管理。Swift 侧也验证同一 generation 的断线重连会再次校验账号。另修复库验收与 App 打包共用 Cargo 产物导致 15.0 链接误用 17.0 增量对象，SDK 缓存现按 deployment 版本隔离；不改共享业务或 App 最低版本。
 
