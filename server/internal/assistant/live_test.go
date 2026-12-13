@@ -124,3 +124,53 @@ func TestLiveWebFetch(t *testing.T) {
 		t.Fatalf("WebFetch incomplete: extraction=%t replay=%t", extracted.Load(), replayed.Load())
 	}
 }
+
+func TestLiveDeferredTime(t *testing.T) {
+	file := os.Getenv("XIAOWEI_TEST_LLM_CONFIG")
+	if file == "" {
+		t.Skip("set XIAOWEI_TEST_LLM_CONFIG to exercise discovery")
+	}
+	cfg, err := config.Load(file)
+	if err != nil || cfg.LLM == nil {
+		t.Fatal("invalid model config")
+	}
+	cfg.LLM.AuxiliaryModelID = ""
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	model, err := llm.NewModel(ctx, cfg.LLM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var search, clock atomic.Bool
+	primary := model.Generate
+	model.Generate = func(ctx context.Context, g llm.Grant,
+		req *pb.GenerateRequest) (gw.Source, error) {
+		for _, m := range req.Messages {
+			if result := m.GetToolResult(); result != nil && !result.IsError {
+				switch result.ToolName {
+				case "ToolSearch":
+					search.Store(true)
+				case "CurrentTime":
+					clock.Store(true)
+				}
+			}
+		}
+		return primary(ctx, g, req)
+	}
+	path := socketPath(t)
+	startAgent(t, path)
+	s := onlineWithModel(t, path, model)
+	session, err := s.Create(ctx, "live", creation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := watch(t, ctx, s, "live", session.SessionId)
+	prompt := "请先调用 ToolSearch 搜索时间，然后调用找到的时间工具，只回复 UTC 时间。"
+	run, err := s.Start(ctx, "live", session.SessionId, first, prompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if finish(t, ctx, events, run.RunId, completed) == "" || !search.Load() || !clock.Load() {
+		t.Fatal("missing tool search or clock result")
+	}
+}

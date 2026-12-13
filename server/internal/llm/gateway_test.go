@@ -51,12 +51,13 @@ func TestGenerateRequiresCurrentGrant(t *testing.T) {
 	check(New(model), ref, req, "UNAUTHORIZED")
 	check(service, ref, &llm.GenerateRequest{ModelRef: "other"}, "UNAUTHORIZED")
 	check(service, ref, &llm.GenerateRequest{
-		ModelRef: DefaultModelRef, Tools: []*llm.ToolDefinition{{Name: "unsupported"}},
-	}, "INVALID_ARGUMENT")
+		ModelRef: DefaultModelRef,
+		Tools:    []*llm.ToolDefinition{{Name: "ToolSearch", ParametersJson: "{}"}},
+	}, "")
 	check(service, ref, req, "")
 	revoke()
 	check(service, ref, req, "UNAUTHORIZED")
-	if calls != 1 {
+	if calls != 2 {
 		t.Fatal("unexpected calls", calls)
 	}
 }

@@ -111,7 +111,7 @@ func (s *Service) generateFor(ctx context.Context, ref, data []byte) (gw.Source,
 	if grant.ModelRef != s.model.Info.ModelRef || model == nil {
 		return nil, &gw.Error{Code: "UNAUTHORIZED", Message: "model not allowed"}
 	}
-	if model.Auxiliary == nil && usesTools(&request) {
+	if model != &s.model && usesTools(&request) {
 		return nil, &gw.Error{Code: "INVALID_ARGUMENT", Message: "tools unavailable"}
 	}
 	return model.Generate(ctx, grant, &request)

@@ -44,6 +44,8 @@ Go 的 [assistant](../internal/assistant/chat.go) 提供创建、观察、发送
 
 `llm.compat.allowed_tools` 控制 OpenAI 协议的工具白名单。默认在增量 Responses 和 `api.openai.com` 的 Chat Completions 上启用，兼容 Chat 代理确认支持后可显式设为 `true`。移除全部工具时使用 `tool_choice: none`。关闭白名单后发生移除时发送当前完整列表。Go 按当前有效集合检查模型输出，Rust 在执行前再次校验会话可见性。
 
+主模型可通过 [ToolSearch](../../crates/xw-agent/README.md#系统上下文与工具执行) 加载并直接调用 `CurrentTime`，无需辅助模型。
+
 ### WebFetch
 
 在同一 `llm` 下设置可选的 `auxiliary_model_id`，下次启动后，新连接创建首个会话时通过 `GetModelInfo` 查询 `auxiliary`。配置了辅助模型才注册 [WebFetch](../../crates/xw-agent-tools-web/README.md)。主模型和辅助模型共用 API、地址、凭据和模型预算，前者负责决定何时调用工具及组织最终回复，后者只在提取网页内容时使用。提取请求只含网页和提取指令，不带对话历史或工具。主对话和提取共用本轮授权，停止回答时取消正在进行的抓取或提取。
@@ -65,4 +67,4 @@ XIAOWEI_TEST_AGENT_BIN="$PWD/target/debug/xiaowei-server-agent" \
 
 把上述测试名替换为 `^TestLiveWebFetch$` 可验证网页提取和结果回传。需要配置辅助模型，并能访问测试网页。该测试会请求 example.com 并调用配置的两个模型。
 
-使用同一配置运行 `go -C server test -v -count=1 -run '^TestLiveToolChanges$' ./internal/llm` 可单独检验六轮工具变化和缓存统计，只使用合成工具声明。
+`^TestLiveDeferredTime$` 在没有辅助模型的情况下验证时间工具的搜索和调用。使用同一配置运行 `go -C server test -v -count=1 -run '^TestLiveToolChanges$' ./internal/llm` 可单独检验六轮工具变化和缓存统计，只使用合成工具声明。

@@ -61,6 +61,12 @@ cargo clippy --no-deps -p xw-agent --all-targets --locked -- -D warnings
 
 宿主通过 `set_tools(Vec<ToolRegistration>)` 或 `update_tool(id, Arc<dyn AgentTool>)` 更新默认外部工具集；重复注册 ID、模型工具名或规则名校验失败时保留原集合。CreateSession 在幂等检查后捕获声明、规则和执行器的完整快照，尚未首次发送的会话也保持原绑定。默认集合更新只影响当前进程之后创建／加载的 session；重启恢复按当前默认集合重新绑定，再走既有系统上下文增量与 provider 能力校验。外部工具不依赖 cwd，内置文件／进程工具继续要求 cwd。
 
+注册默认使用 `ToolExposure::Direct`。调用 `.deferred()` 的工具只进入搜索目录。有此类工具时，模型首先看到 `ToolSearch`。搜索按名称、来源 ID 和描述进行 BM25 排序，最多返回 5 项。当前批次的工具结果全部提交后，通过 `SystemContextUpdate` 添加命中的声明和规则。模型从下一次生成起直接调用具体工具。重复搜索不重复写入，已加载工具随会话上下文恢复和压缩，其他会话独立加载。
+
+宿主可通过 `set_session_tool_source` 将一个 `DeferredToolSource` 绑定到已加载的会话。来源同步返回内存快照，网络刷新在来源内部完成。每次准备新 Run 或结束一批工具调用时重新读取快照，已加载工具的变更与移除按名称同步。来源负责让失效的执行器立即拒绝调用。
+
+`CurrentTime` 是无参数的延迟加载工具。桌面返回用户本地时间、偏移和 UTC，服务端尚无用户时区，仅返回 UTC 并注明时区未知。时间提醒使用原始消息时间戳，追加到发给模型的用户消息副本，保持界面、原始记录和系统提示前缀不变。
+
 外部工具从同一 session 绑定分派，core 不依赖 Web crate 或具体搜索源。共享逻辑工具可自行替换内部 provider，因此已有 session 的后续搜索透明使用新对象，暴露及系统记录不变。
 
 `ToolContext.extract_text` 当次查询辅助模型，按模型能力构造独立 RunContext，提交 `GenStarted(ToolExtraction)`、首 SSE、原始完整／部分 Message 和 GenEnded 后才允许提交工具结果。辅助 Gen 使用相同 Run、空 Turn、独立 Gen／Message 身份；不进入聊天 Item、最终回复、对话次数、上下文测量或后续 Assistant 历史。usage 仅按 Gen 记录，工具结果不复制。停止先结算活动辅助 Gen，再取消工具；写入失败沿既有冻结／修复路径停止 Run。恢复先结束辅助 Gen，再按当前已装配工具的 CancelPending 策略补取消；未装配工具保留未知结果保护，不重抓取或重新生成。

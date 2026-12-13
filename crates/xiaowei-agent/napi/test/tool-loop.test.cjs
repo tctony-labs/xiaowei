@@ -192,6 +192,18 @@ if (process.platform === "darwin" && !live) {
   });
 }
 
+if (!live) {
+  scenarios.push({
+    name: "deferred clock",
+    clock: true,
+    calls: [
+      ["ToolSearch", { query: "时间" }],
+      ["CurrentTime", {}],
+    ],
+    prompt: "搜索并调用时间工具。",
+  });
+}
+
 for (const scenario of scenarios) {
   const provider = live ? "live model" : "Pi provider";
   test(
@@ -379,7 +391,7 @@ async function exerciseScenario(scenario, t) {
       )
     ).session;
     assert.ok(session.cwd.endsWith(`/quick-chat/${session.sessionId}`));
-    const target = join(scenario.outsideWorkspace ? root : session.cwd, scenario.file);
+    const target = join(scenario.outsideWorkspace ? root : session.cwd, scenario.file ?? "");
     if (scenario.outsideWorkspace) {
       for (const [, arguments_] of calls) arguments_.path = target;
     }
@@ -479,7 +491,7 @@ async function exerciseScenario(scenario, t) {
       }
     }
     assert.equal(completed?.status, pb.AgentRunStatus.COMPLETED, completed?.error);
-    assert.equal(await readFile(target, "utf8"), "hello\nxiaowei\n");
+    if (!scenario.clock) assert.equal(await readFile(target, "utf8"), "hello\nxiaowei\n");
     const tools = completed.items
       .filter((item) => item.content.case === "toolCall")
       .map((item) => item.content.value);
@@ -488,7 +500,12 @@ async function exerciseScenario(scenario, t) {
       calls.map(([name]) => name),
     );
     assert.ok(tools.every((tool) => tool.status === pb.AgentToolStatus.COMPLETED));
-    assert.ok(tools.at(-1).output.includes("xiaowei"));
+    if (scenario.clock) {
+      assert.match(tools[0].output, /CurrentTime/);
+      assert.match(tools[1].output, /[+-]\d{2}:\d{2} \(user local\)/);
+    } else {
+      assert.ok(tools.at(-1).output.includes("xiaowei"));
+    }
     if (scenario.name === "foreground Bash") {
       assert.ok(tools[0].output.includes("shell-output"));
       const metadata = JSON.parse(tools[0].metadataJson);
@@ -551,6 +568,7 @@ async function exerciseScenario(scenario, t) {
         "TodoWrite",
         "Skill",
         "Command",
+        "ToolSearch",
         "WebFetch",
         "WebSearch",
       ];
@@ -558,7 +576,13 @@ async function exerciseScenario(scenario, t) {
       assert.deepEqual(requests[0].tools.map((tool) => tool.function.name).sort(), expected.sort());
       assert.ok(JSON.stringify(requests[0].messages[0].content).includes("小微"));
       assert.ok(JSON.stringify(requests[0].messages[0].content).includes("当前用户的系统权限"));
-      assert.ok(requests.at(-1).messages.at(-1).content.includes("xiaowei"));
+      if (scenario.clock) {
+        assert.match(JSON.stringify(requests[0].messages), /system-reminder/);
+        assert.ok(requests[1].tools.some((tool) => tool.function.name === "CurrentTime"));
+        assert.match(requests[2].messages.at(-1).content, /user local/);
+      } else {
+        assert.ok(requests.at(-1).messages.at(-1).content.includes("xiaowei"));
+      }
       if (scenario.command) {
         assert.ok(JSON.stringify(requests[0].messages).includes("fixture-command"));
         assert.ok(!JSON.stringify(requests[0].messages).includes("COMMAND-INSTRUCTION-FIXTURE"));

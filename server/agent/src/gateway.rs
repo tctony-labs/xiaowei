@@ -44,15 +44,16 @@ async fn initialize(client: &Client) -> Result<AgentService, GatewayError> {
         .await
         .map_err(|_| GatewayError::new(ErrorCode::HandlerError, "auxiliary model lookup failed"))?;
     let service = AgentService::new(host);
+    let mut tools = Vec::new();
     if auxiliary.is_some() {
         let fetch = WebFetch::new().map_err(|_| {
             GatewayError::new(ErrorCode::HandlerError, "WebFetch initialization failed")
         })?;
-        service
-            .set_tools(vec![ToolRegistration::new("web.fetch", Arc::new(fetch))])
-            .map_err(failure)?;
+        tools.push(ToolRegistration::new("web.fetch", Arc::new(fetch)));
         eprintln!("INFO WebFetch enabled");
     }
+    tools.push(ToolRegistration::current_time());
+    service.set_tools(tools).map_err(failure)?;
     Ok(service)
 }
 

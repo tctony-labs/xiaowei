@@ -16,6 +16,8 @@ pub(crate) fn parse_id<T: FromStr>(value: &str, field: &'static str) -> Result<T
 pub(crate) struct Session {
     pub background: std::sync::Arc<xw_agent_runtime::tools::bash::BackgroundShells>,
     pub tools: Vec<crate::ToolRegistration>,
+    pub tool_source: Option<std::sync::Arc<dyn crate::DeferredToolSource>>,
+    pub dynamic_tools: Vec<crate::ToolRegistration>,
     pub tool_context: Option<xw_agent_types::SystemContext>,
     pub permission_mode: PermissionMode,
     pub skills: xw_agent_runtime::tools::skill::SkillSnapshot,
@@ -56,6 +58,8 @@ impl Session {
         Self {
             background: Default::default(),
             tools: Vec::new(),
+            tool_source: None,
+            dynamic_tools: Vec::new(),
             tool_context: None,
             permission_mode: PermissionMode::default(),
             skills: Default::default(),

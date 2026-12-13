@@ -45,7 +45,7 @@ func TestWebFetchLocalTLSFailure(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if req.Model != "primary" || len(req.Tools) != 1 ||
+		if req.Model != "primary" || len(req.Tools) != 2 || req.Tools[1].Function.Name != "ToolSearch" ||
 			req.Tools[0].Function.Name != "WebFetch" {
 			t.Error("missing WebFetch on primary model")
 			return

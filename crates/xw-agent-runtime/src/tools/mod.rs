@@ -6,5 +6,7 @@ pub mod interactive;
 pub mod skill;
 pub mod todo;
 
-pub use extension::{AgentTool, RecoveryPolicy, ToolContext, ToolError, ToolFuture};
+pub use extension::{
+    AgentTool, DeferredToolSource, RecoveryPolicy, ToolContext, ToolError, ToolFuture,
+};
 pub use filesystem::{FileTools, ToolOutput, declarations, search_declarations};

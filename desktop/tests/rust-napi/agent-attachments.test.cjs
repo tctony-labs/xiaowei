@@ -178,12 +178,14 @@ test("attachments reach the first provider request, follow-up queue and reopened
     const firstInput = users(requests[0])[0].content;
     assert.deepEqual(
       firstInput.map((part) => part.type),
-      ["text", "image_url", "text", "text"],
+      ["text", "image_url", "text", "text", "text"],
     );
     assert.equal(firstInput[0].text, "before [图 #1]");
     assert.equal(firstInput[1].image_url.url, `data:image/png;base64,${png.toString("base64")}`);
     assert.equal(firstInput[2].text, "after");
     assert.ok(firstInput[3].text.includes(fileText));
+    assert.match(firstInput[4].text, /<system-reminder>.*user local/);
+    assert.deepEqual(users(requests[1])[0].content, firstInput);
     assert.ok(JSON.stringify(users(requests[1]).at(-1)).includes("second input"));
     assert.ok(JSON.stringify(users(requests[1]).at(-1)).includes(fileText));
 

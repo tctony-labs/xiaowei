@@ -5,8 +5,15 @@ use xw_agent_types::{AgentMessage, EntryPayload, SystemContext, ToolDeclaration}
 
 use crate::{AgentError, PermissionMode, session::Session};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolExposure {
+    Direct,
+    Deferred,
+}
+
 #[derive(Clone)]
 pub struct ToolRegistration {
+    pub(crate) exposure: ToolExposure,
     pub(crate) id: String,
     pub(crate) tool: Arc<dyn AgentTool>,
     pub(crate) declaration: ToolDeclaration,
@@ -17,12 +24,17 @@ pub struct ToolRegistration {
 impl ToolRegistration {
     pub fn new(id: impl Into<String>, tool: Arc<dyn AgentTool>) -> Self {
         Self {
+            exposure: ToolExposure::Direct,
             id: id.into(),
             declaration: tool.declaration(),
             rules: tool.rules(),
             recovery: tool.recovery_policy(),
             tool,
         }
+    }
+    pub fn deferred(mut self) -> Self {
+        self.exposure = ToolExposure::Deferred;
+        self
     }
 }
 
@@ -36,7 +48,8 @@ pub(crate) fn validate(tools: &[ToolRegistration]) -> Result<(), AgentError> {
         if tool.id.trim().is_empty() || !ids.insert(&tool.id) {
             return Err(AgentError::InvalidArgument("tool registration id"));
         }
-        if !names.insert(&tool.declaration.name)
+        if tool.declaration.name == crate::discovery::NAME
+            || !names.insert(&tool.declaration.name)
             || builtins
                 .iter()
                 .any(|builtin| builtin.name == tool.declaration.name)
@@ -116,12 +129,70 @@ pub(crate) fn bind(session: &mut Session, tools: &[ToolRegistration]) -> Result<
     prepare(session)
 }
 
+pub(crate) fn registrations(session: &Session) -> Vec<ToolRegistration> {
+    session
+        .tools
+        .iter()
+        .chain(&session.dynamic_tools)
+        .cloned()
+        .collect()
+}
+
 pub(crate) fn prepare(session: &mut Session) -> Result<(), AgentError> {
-    session.tool_context = Some(assemble(
+    let visible = applied_context(session)?
+        .into_iter()
+        .flat_map(|context| context.tools)
+        .map(|tool| tool.name)
+        .collect();
+    refresh(session, &visible, false)
+}
+
+/// Reconcile the latest catalog with the names loaded by this session only.
+pub(crate) fn refresh(
+    session: &mut Session,
+    visible: &BTreeSet<String>,
+    mid_turn: bool,
+) -> Result<(), AgentError> {
+    let mut registered = session.tools.clone();
+    let dynamic: Vec<_> = session
+        .tool_source
+        .iter()
+        .flat_map(|source| source.tools())
+        .map(|(id, tool)| ToolRegistration::new(id, tool).deferred())
+        .collect();
+    registered.extend_from_slice(&dynamic);
+    if !dynamic.is_empty() {
+        validate(&registered)?;
+    }
+    let search = registered
+        .iter()
+        .any(|tool| tool.exposure == ToolExposure::Deferred);
+    registered.retain(|tool| {
+        tool.exposure == ToolExposure::Direct || visible.contains(&tool.declaration.name)
+    });
+    let mut next = assemble(
         session.view.cwd.as_deref(),
-        &session.tools,
+        &registered,
         session.permission_mode,
-    )?);
+    )?;
+    if search {
+        next.tools.push(crate::discovery::declaration());
+    }
+    if mid_turn {
+        // Keep loaded skills, resources and other per-turn instructions.
+        let mut previous = context(session)?;
+        for tool in session.tools.iter().chain(&session.dynamic_tools) {
+            for key in tool.rules.keys() {
+                previous.instructions.remove(key);
+            }
+        }
+        for (key, value) in next.instructions.iter() {
+            previous.instructions.insert(key.into(), value.into());
+        }
+        next.instructions = previous.instructions;
+    }
+    session.dynamic_tools = dynamic;
+    session.tool_context = Some(next);
     Ok(())
 }
 
