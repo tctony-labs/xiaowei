@@ -2,6 +2,8 @@ import { Image, type ImageAsset, Keyboard, Scroll, signal, Text, View, windowSiz
 import { Button, Sheet } from "nsh/base";
 import { type ConnectionStatus, connectionLabels } from "../ui/account";
 
+export const chatBarHeight = 56;
+
 type HeaderProps = {
   logo: ImageAsset;
   email: string;
@@ -25,8 +27,15 @@ export function ChatHeader(props: HeaderProps) {
   }
 
   return (
-    <View>
-      <View class="h-14 flex-row items-center justify-between px-3">
+    <View class="absolute inset-x-0 top-0 pt-[env(safe-area-inset-top)]">
+      <View
+        class="pointer-events-none absolute inset-x-0 top-0 -bottom-3 bg-[#ffffff80]"
+        style={{
+          backdropFilter: "blur(18px)",
+          maskImage: "linear-gradient(to bottom, black 84%, transparent)",
+        }}
+      />
+      <View class="flex-row items-center justify-between px-3" style={{ height: chatBarHeight }}>
         <Button
           testID="chat.account"
           accessibilityLabel="打开账号菜单"

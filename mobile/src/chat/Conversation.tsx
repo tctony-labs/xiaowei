@@ -129,7 +129,7 @@ function ActivityDots(props: { testID: string; label: string }) {
   );
 }
 
-export function Conversation(props: { client: () => ChatClient | undefined }) {
+export function Conversation(props: { client: () => ChatClient | undefined; topInset?: number }) {
   const chat = createConversation(props.client);
   let scroll!: ScrollRef;
 
@@ -150,6 +150,8 @@ export function Conversation(props: { client: () => ChatClient | undefined }) {
         onLayout={showLatest}
         class="flex-1"
         contentClass={chat.messages().length ? "" : "grow justify-center"}
+        contentStyle={{ paddingTop: props.topInset }}
+        scrollbarInset={{ top: props.topInset }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >

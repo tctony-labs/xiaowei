@@ -7,7 +7,10 @@ import { ChatPage } from "./src/chat/ChatPage";
 function App() {
   const account = createAccountStore();
   return (
-    <View class="flex-1 bg-white pt-[env(safe-area-inset-top)] pb-[env(keyboard-inset-height)]">
+    <View class="flex-1 bg-white pb-[env(keyboard-inset-height)]">
+      <If when={account.phase() !== "signedIn"}>
+        <View class="pt-[env(safe-area-inset-top)]" />
+      </If>
       <If when={account.phase() === "starting"}>
         <View class="flex-1 items-center justify-center">
           <Text class="text-muted-foreground">正在恢复登录…</Text>
