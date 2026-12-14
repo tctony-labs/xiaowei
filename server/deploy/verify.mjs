@@ -34,6 +34,7 @@ for (const key of Object.keys(env)) {
     delete env[key];
   }
 }
+const overridePath = join(root, "compose.override.yaml");
 const composeArgs = [
   "compose",
   "--project-name",
@@ -55,7 +56,14 @@ function docker(args, options = {}) {
 }
 
 function compose(args, options) {
-  return docker([...composeArgs, ...args], options);
+  const override = existsSync(overridePath) ? ["--file", overridePath] : [];
+  return docker([...composeArgs, ...override, ...args], options);
+}
+
+function checkOverride() {
+  const id = compose(["ps", "--quiet", "server"]).toString().trim();
+  const container = JSON.parse(docker(["inspect", id]).toString())[0];
+  assert.ok(container.Config.Env.includes("DELIVERY_TEST=active"));
 }
 
 function sql(statement) {
@@ -331,6 +339,8 @@ try {
   execFileSync("bash", backupArgs, backupOptions);
   const backupPath = join(root, "backups/latest.tar");
   const firstBackup = readFileSync(backupPath);
+  const entries = execFileSync("tar", ["-tf", backupPath]).toString();
+  assert.ok(!entries.includes("compose.override.yaml"));
   assert.equal(statSync(backupPath).mode & 0o777, 0o600);
   assert.throws(() => execFileSync("bash", backupArgs, backupOptions));
   assert.deepEqual(
@@ -343,6 +353,16 @@ try {
   address = `http://${compose(["port", "server", "10001"]).toString().trim()}`;
   await request("/api/Auth/GetCurrentUser", { token: refreshed.access_token });
   rmSync(join(root, "backups/upgrade-pending"));
+
+  // A conflicting override must fail validation before backup stops the server.
+  writeFileSync(overridePath, "services:\n  agent:\n    image: invalid:override\n", {
+    mode: 0o600,
+  });
+  assert.throws(() => execFileSync("bash", backupArgs, backupOptions), /Agent image/);
+  await request("/api/Health/Ready");
+  const override = "services:\n  server:\n    environment:\n      DELIVERY_TEST: active\n";
+  writeFileSync(overridePath, override);
+  compose(checkArgs);
 
   // Inject a pg_dump failure to verify preservation and automatic old-service recovery.
   const faultBin = join(root, "fault-bin");
@@ -377,6 +397,7 @@ try {
     "Failed backup replaced the previous backup",
   );
   assert.ok(!existsSync(join(root, "backups/upgrade-pending")));
+  checkOverride();
   address = `http://${compose(["port", "server", "10001"]).toString().trim()}`;
   await request("/api/Auth/GetCurrentUser", { token: refreshed.access_token });
   stage("Backup failure preserves the previous snapshot and restores the old service");
@@ -386,6 +407,8 @@ try {
   const restoredDir = join(root, "rollback");
   mkdirSync(restoredDir, { mode: 0o700 });
   execFileSync("tar", ["-xpf", backupPath, "-C", restoredDir]);
+  assert.equal(readFileSync(join(restoredDir, "compose.override.yaml"), "utf8"), override);
+  assert.equal(statSync(join(restoredDir, "compose.override.yaml")).mode & 0o777, 0o600);
   assert.deepEqual(
     readFileSync(join(restoredDir, "config/.env")),
     readFileSync(join(root, "config/.env")),
@@ -412,12 +435,15 @@ try {
     /\n t\s*\n/,
   );
   copyFileSync(join(restoredDir, "compose.yaml"), join(root, "compose.yaml"));
+  renameSync(overridePath, join(restoredDir, "replaced-override.yaml"));
+  copyFileSync(join(restoredDir, "compose.override.yaml"), overridePath);
   renameSync(join(root, "config"), join(restoredDir, "replaced-config"));
   execFileSync("cp", ["-pR", join(restoredDir, "config"), join(root, "config")]);
   assert.equal(statSync(join(root, "config/server.yaml")).mode & 0o777, 0o644);
   assert.equal(statSync(join(root, "config/.env")).mode & 0o777, 0o644);
   copyFileSync(join(restoredDir, "release.txt"), join(root, "release.txt"));
   compose(["up", "--detach", "--no-deps", "--wait", "--wait-timeout", "120", "server"]);
+  checkOverride();
   address = `http://${compose(["port", "server", "10001"]).toString().trim()}`;
   await request("/api/Auth/GetCurrentUser", { token: refreshed.access_token });
   await request("/api/Auth/Logout", { token: refreshed.access_token, method: "POST" });

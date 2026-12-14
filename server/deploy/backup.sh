@@ -20,9 +20,17 @@ compose_options=()
 if grep -q '[$]{XIAOWEI_SERVER_IMAGE' compose.yaml; then
     compose_options=(--env-file config/.env)
 fi
+compose_files=(compose.yaml)
+if [ -f compose.override.yaml ]; then
+    compose_files+=(compose.override.yaml)
+fi
+for file in "${compose_files[@]}"; do
+    compose_options+=(--file "$file")
+done
+
 compose() {
     docker compose --project-name "$deploy_project" --project-directory "$deploy_root" \
-        "${compose_options[@]}" --file compose.yaml "$@"
+        "${compose_options[@]}" "$@"
 }
 
 mkdir -p backups
@@ -87,7 +95,7 @@ fi
 
 staging="$(mktemp -d "$deploy_root/backups/.backup-XXXXXX")"
 mkdir "$staging/snapshot"
-cp compose.yaml release.txt "$staging/snapshot/"
+cp "${compose_files[@]}" release.txt "$staging/snapshot/"
 cp -pR config "$staging/snapshot/config"
 {
     date -u '+time=%Y-%m-%dT%H:%M:%SZ'
