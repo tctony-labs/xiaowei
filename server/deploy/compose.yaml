@@ -1,7 +1,7 @@
 # Standalone production configuration. Copy to the deployment root as compose.yaml.
 services:
   server:
-    image: ghcr.nju.edu.cn/tctony-labs/xiaowei-server@sha256:REPLACE_WITH_PUBLISHED_DIGEST
+    image: ghcr.io/tctony-labs/xiaowei-server@sha256:REPLACE_WITH_PUBLISHED_DIGEST
     command: ["--config", "/etc/xiaowei/server.yaml"]
     volumes:
       - gateway:/run/xiaowei
@@ -42,7 +42,7 @@ services:
         max-file: "3"
 
   agent:
-    image: ghcr.nju.edu.cn/tctony-labs/xiaowei-server-agent@sha256:REPLACE_WITH_AGENT_DIGEST
+    image: ghcr.io/tctony-labs/xiaowei-server-agent@sha256:REPLACE_WITH_AGENT_DIGEST
     init: true
     networks:
       - agent_egress
