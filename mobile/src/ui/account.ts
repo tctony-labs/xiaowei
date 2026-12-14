@@ -14,7 +14,3 @@ export function normalizeLoginEmail(email: string): string {
 export function canSubmitLogin(email: string, password: string, pending: boolean): boolean {
   return Boolean(normalizeLoginEmail(email) && password && !pending);
 }
-
-export function isConnecting(status: ConnectionStatus): boolean {
-  return status === "connecting" || status === "reconnecting";
-}

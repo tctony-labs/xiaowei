@@ -1,6 +1,5 @@
-import { keyboardFrame, mount, platform, Scroll, setColorScheme, Text, View } from "nsh";
+import { keyboardFrame, mount, setColorScheme, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { AccountPage } from "./src/account/AccountPage";
 import { SignInPage } from "./src/account/SignInPage";
 import { createAccountStore } from "./src/account/store";
 import { ChatPage } from "./src/chat/ChatPage";
@@ -18,14 +17,7 @@ function App() {
         <SignInPage account={account} />
       </If>
       <If when={account.phase() === "signedIn"}>
-        <If when={platform.os === "ios"}>
-          <ChatPage account={account} />
-        </If>
-        <If when={platform.os !== "ios"}>
-          <Scroll class="flex-1 bg-background" contentClass="px-6 py-10">
-            <AccountPage account={account} />
-          </Scroll>
-        </If>
+        <ChatPage account={account} />
       </If>
       <If when={account.phase() === "unavailable"}>
         <View class="flex-1 items-center justify-center gap-4 bg-background">
@@ -45,5 +37,5 @@ function App() {
   );
 }
 
-if (platform.os === "ios") setColorScheme("light");
+setColorScheme("light");
 mount(App);

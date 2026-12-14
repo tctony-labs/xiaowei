@@ -3,6 +3,7 @@ import {
   effect,
   Image,
   Keyboard,
+  platform,
   reduceMotion,
   Scroll,
   type ScrollRef,
@@ -19,6 +20,9 @@ type Chat = ReturnType<typeof createConversation>;
 
 function Composer(props: { chat: Chat; submit: () => void }) {
   const { draft, running, stop, notice, pending } = props.chat;
+  // 多行输入框按顶部对齐。按平台调整首行位置，保持总内边距和输入框高度不变。
+  const offset = platform.os === "android" ? 4 : 3;
+
   return (
     <View class="px-4 pb-2 pt-3">
       <If when={notice()}>
@@ -53,7 +57,8 @@ function Composer(props: { chat: Chat; submit: () => void }) {
           returnKeyType="send"
           submitBehavior="submit"
           multiline
-          class="min-h-[42px] max-h-[120px] flex-1 px-3 py-2 text-[17px] text-[#14243b]"
+          class="min-h-[42px] max-h-[120px] flex-1 px-3 text-[17px] text-[#14243b]"
+          style={{ paddingTop: 8 + offset, paddingBottom: 8 - offset }}
         />
         <If when={running()}>
           <Button

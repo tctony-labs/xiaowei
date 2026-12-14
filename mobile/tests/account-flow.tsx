@@ -60,61 +60,58 @@ test("sign in, authenticate the socket, resume the session and sign out", async 
   expect(app.shows("id:chat.input")).toBe(false);
   await app.type("id:login.password", " synthetic fixture password \n");
 
-  await app.waitUntil(() => app.shows("id:chat.input") || app.shows("id:account.logout"));
-  const ios = app.shows("id:chat.input");
-  if (ios) {
-    expect(app.shows("text:退出登录")).toBe(false);
-    const title = app.layout("id:chat.logo");
-    const menu = app.layout("id:chat.account");
-    if (!title || !menu) throw new Error("对话页缺少标志或菜单");
-    expect(Math.abs(title.x + title.width / 2 - center)).toBeLessThan(1);
-    expect(Math.abs(title.y + title.height / 2 - menu.y - menu.height / 2)).toBeLessThan(1);
-    expect(app.shows("text:小微")).toBe(false);
-    expect(app.shows("text:我能帮你做什么")).toBe(false);
-    expect(app.shows("id:chat.example")).toBe(false);
-    expect(app.enabled("id:chat.send")).toBe(false);
-    const loading = app.layout("id:chat.loading");
-    const composer = app.layout("id:chat.input");
-    if (!loading || !composer) throw new Error("找不到加载动画或输入框");
-    await app.type("id:chat.input", "帮我写一张海边的明信片");
-    await app.waitUntil(() => app.enabled("id:chat.send"));
-    await app.press("id:chat.send");
-    await app.waitFor("text:对话暂时不可用，消息未发送。");
-    expect(app.value("id:chat.input")).toBe("帮我写一张海边的明信片");
-    expect(app.shows("id:chat.dots")).toBe(false);
-    const toast = app.layout("id:chat.notice");
-    if (!toast) throw new Error("找不到未发送提示");
-    expect(toast.y).toBeGreaterThanOrEqual(loading.y + loading.height);
-    expect(toast.y + toast.height).toBeLessThan(composer.y);
-    expect(app.layout("id:chat.loading")?.y).toBe(loading.y);
-    expect(app.layout("id:chat.input")?.y).toBe(composer.y);
-    await app.waitUntil(() => !app.shows("id:chat.notice"), { timeout: 5000 });
-    expect(app.layout("id:chat.loading")?.y).toBe(loading.y);
-    expect(app.layout("id:chat.input")?.y).toBe(composer.y);
-    await app.press("id:chat.account");
-  }
-  const connected = ios ? "label:已连接" : "text:已连接";
+  await app.waitFor("id:chat.input");
+  expect(app.shows("text:退出登录")).toBe(false);
+  const title = app.layout("id:chat.logo");
+  const menu = app.layout("id:chat.account");
+  if (!title || !menu) throw new Error("对话页缺少标志或菜单");
+  expect(Math.abs(title.x + title.width / 2 - center)).toBeLessThan(1);
+  expect(Math.abs(title.y + title.height / 2 - menu.y - menu.height / 2)).toBeLessThan(1);
+  expect(app.shows("text:小微")).toBe(false);
+  expect(app.shows("text:我能帮你做什么")).toBe(false);
+  expect(app.shows("id:chat.example")).toBe(false);
+  expect(app.enabled("id:chat.send")).toBe(false);
+  const loading = app.layout("id:chat.loading");
+  const composer = app.layout("id:chat.input");
+  if (!loading || !composer) throw new Error("找不到加载动画或输入框");
+  await app.type("id:chat.input", "帮我写一张海边的明信片");
+  await app.waitUntil(() => app.enabled("id:chat.send"));
+  await app.press("id:chat.send");
+  await app.waitFor("text:对话暂时不可用，消息未发送。");
+  expect(app.value("id:chat.input")).toBe("帮我写一张海边的明信片");
+  expect(app.shows("id:chat.dots")).toBe(false);
+  const toast = app.layout("id:chat.notice");
+  if (!toast) throw new Error("找不到未发送提示");
+  expect(toast.y).toBeGreaterThanOrEqual(loading.y + loading.height);
+  expect(toast.y + toast.height).toBeLessThan(composer.y);
+  expect(app.layout("id:chat.loading")?.y).toBe(loading.y);
+  expect(app.layout("id:chat.input")?.y).toBe(composer.y);
+  await app.waitUntil(() => !app.shows("id:chat.notice"), { timeout: 5000 });
+  expect(app.layout("id:chat.loading")?.y).toBe(loading.y);
+  expect(app.layout("id:chat.input")?.y).toBe(composer.y);
+  await app.press("id:chat.account");
+
+  const connected = "label:已连接";
   await app.waitFor(connected, { timeout: 15_000 });
   await app.waitFor("id:account.logout");
-  if (ios) {
-    expect(app.shows("text:已连接")).toBe(false);
-    expect(app.shows("text:账号")).toBe(false);
-    expect(app.shows("id:account.close")).toBe(false);
-    await app.waitFor("id:account.connection");
-    const email = app.layout("id:account.email");
-    const connection = app.layout("id:account.connection");
-    if (!email || !connection) throw new Error("账号菜单缺少邮箱或连接状态");
-    const gap = connection.y - email.y - email.height;
-    expect(gap).toBeGreaterThanOrEqual(0);
-    expect(gap).toBeLessThan(8);
-    await dismissDrawer(app);
-    expect(app.shows("text:退出登录")).toBe(false);
-    expect(app.value("id:chat.input")).toBe("帮我写一张海边的明信片");
-    await app.press("id:chat.send");
-    await app.waitFor("id:chat.notice");
-    await app.type("id:chat.input", "。");
-    await app.waitUntil(() => !app.shows("text:对话暂时不可用，消息未发送。"));
-  }
+  expect(app.shows("text:已连接")).toBe(false);
+  expect(app.shows("text:账号")).toBe(false);
+  expect(app.shows("id:account.close")).toBe(false);
+  await app.waitFor("id:account.connection");
+  const email = app.layout("id:account.email");
+  const connection = app.layout("id:account.connection");
+  if (!email || !connection) throw new Error("账号菜单缺少邮箱或连接状态");
+  const gap = connection.y - email.y - email.height;
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThan(8);
+  await dismissDrawer(app);
+  expect(app.shows("text:退出登录")).toBe(false);
+  expect(app.value("id:chat.input")).toBe("帮我写一张海边的明信片");
+  await app.press("id:chat.send");
+  await app.waitFor("id:chat.notice");
+  await app.type("id:chat.input", "。");
+  await app.waitUntil(() => !app.shows("text:对话暂时不可用，消息未发送。"));
+
   const storage = app.storage();
   app.dispose();
 
@@ -124,26 +121,20 @@ test("sign in, authenticate the socket, resume the session and sign out", async 
   expect(other.accessibility(localServer)?.checked).toBe("false");
   expect(other.shows("id:account.logout")).toBe(false);
   await other.press(localServer);
-  if (ios) {
-    await other.waitFor("id:chat.input");
-    await other.press("id:chat.account");
-  }
+  await other.waitFor("id:chat.input");
+  await other.press("id:chat.account");
   await other.waitFor(connected, { timeout: 15_000 });
   other.dispose();
 
   const restored = await open("./App.tsx", { storage });
-  if (ios) {
-    await restored.waitFor("id:chat.input");
-    expect(restored.shows("id:chat.connection")).toBe(false);
-    expect(restored.value("id:chat.input")).toBe("");
-    await restored.press("id:chat.account");
-  }
+  await restored.waitFor("id:chat.input");
+  expect(restored.shows("id:chat.connection")).toBe(false);
+  expect(restored.value("id:chat.input")).toBe("");
+  await restored.press("id:chat.account");
   await restored.waitFor(connected, { timeout: 15_000 });
-  if (ios) {
-    await dismissDrawer(restored);
-    await restored.type("id:chat.input", "未发送的草稿");
-    await restored.press("id:chat.account");
-  }
+  await dismissDrawer(restored);
+  await restored.type("id:chat.input", "未发送的草稿");
+  await restored.press("id:chat.account");
   await restored.press("id:account.logout");
   await restored.waitFor("id:login.email");
   expect(restored.shows("id:chat.input")).toBe(false);

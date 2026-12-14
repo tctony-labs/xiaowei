@@ -6,7 +6,7 @@
 
 ## What
 
-**MVP 已完成。** [iOS 客户端](../../../mobile/README.md)登录后进入当前账号的主对话，支持流式回答、停止和多轮追问。Go Server 和 Rust Agent 已分镜像部署，iOS Release 真机验收通过。
+**MVP 已完成。** [iOS 和 Android 客户端](../../../mobile/README.md)登录后进入当前账号的主对话，支持流式回答、停止和多轮追问。Go Server 和 Rust Agent 已分镜像部署，iOS Release 真机和 Android 模拟器验收通过。
 
 ## How
 
@@ -36,7 +36,7 @@ MVP 仅覆盖无工具对话。跨重启恢复、工具和多设备协作留给�
 ## Current work
 
 - [x] 分支已对齐到 `origin/feat_nsh` 的 `211c172`。用户确认登录后直达对话、回复不带标志、末尾显示动态圆点。
-- [x] iOS 已接入正式账号逻辑，左上菜单打开账号抽屉，保留查看连接、重试和退出入口。对话服务未接入时保留草稿并明确提示未发送。Android 对话界面后补。
+- [x] iOS 和 Android 共用登录后的对话页，左上菜单打开账号抽屉，保留查看连接、重试和退出入口。对话服务未接入时保留草稿并明确提示未发送。
 - [x] Go 和 Rust 分镜像，目标是兼容升级时可独立重启 Agent。
 - [x] 整理 [Gateway 通用协议与 UDS 适配设计](2026-11-30-super-agent/gateway-uds.md)和[服务端绑定目标](2026-11-30-super-agent/server-architecture.md#服务端-rust-入口与生成目标)。同一条连接承载 Go 调 Agent、Rust 调 Llm，首版共六个方法。
 - [x] S1a 已完成[通用协议](../../../contracts/proto/gateway/protocol.proto)、三语言生成、互读和[现有适配器兼容验证](../../../gateway/tests/README.md#gateway-v1-协议兼容)。
@@ -51,6 +51,7 @@ MVP 仅覆盖无工具对话。跨重启恢复、工具和多设备协作留给�
 - [x] S6a Go 和 Rust 分镜像构建，CI 支持按组件发布并固定另一端 digest。
 - [x] S6b 隔离 Compose 验证 Agent 独立替换、在途回答中断和原账号连接继续对话。
 - [x] S6c 发布 CI 构建两个镜像，生产部署和 iOS 真机验收通过。
+- [x] Android 模拟器对话验收完成，覆盖账号恢复、流式回答、停止、追问和本地真实模型联调。
 
 ### Server 实施切片
 
@@ -83,6 +84,10 @@ flowchart LR
 | S6c · 生产验收 | 两个镜像按[部署流程](../../../server/docs/deployment.md)上线 | 服务健康检查、认证连接和 iOS Release 真机对话通过 |
 
 ## Outcome
+
+2026-12-14 Android 与 iOS 统一使用[对话入口](../../../mobile/App.tsx)。Android API 36 模拟器通过[账号和对话测试](../../../mobile/README.md#检查和验收)共 8 项。另用隔离 PostgreSQL、Go Server、Rust Agent 和可控流式模型联调，验证切后台期间继续生成、回前台恢复且不重复、手动停止取消上游请求、追问和重开恢复。
+
+同日使用 Android 模拟器连接本地服务和真实模型，Tesla MCP 就绪后，询问车辆充电进度得到电量、功率和预计剩余时间。此次验收覆盖客户端对话，未核对具体工具调用和车辆读数，未在 Android 真机或生产环境复验。
 
 2026-12-13 完成 MVP 验收。发布 CI 构建 Go Server 与 Rust Agent 镜像，生产环境已启用真实模型。用户在 iPhone 15 Plus 上确认 Release 版对话可用。[会话保存在内存中](../../../server/agent/README.md#登录后的对话)，未启用 rollout。Go 与 Agent 重连后从新对话开始。
 

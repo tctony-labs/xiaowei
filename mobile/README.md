@@ -1,8 +1,8 @@
 # XiaoWei Mobile
 
-小微的 iOS／Android 客户端。两端共用 Native Shell（NSH）TSX 界面，经 Rust 模块复用账号、HTTPS 和认证 WebSocket。使用小微账号的邮箱和密码登录，服务器为 `https://xiaowei.tctony.com`。账号页显示连接状态，支持重试和退出。
+小微的 iOS／Android 客户端。两端共用 Native Shell（NSH）TSX 界面，经 Rust 模块复用账号、HTTPS 和认证 WebSocket。使用小微账号的邮箱和密码登录，服务器为 `https://xiaowei.tctony.com`。
 
-iOS 登录或恢复成功后直接进入对话。加载历史消息时，页面中央显示三点动画。确认没有历史消息后才显示「我能帮你做什么」。点左上角的菜单按钮展开账号侧栏，邮箱下方显示连接状态圆点和服务器地址。绿点表示已连接，断开时可点「重试连接」。点侧栏外的遮罩返回对话，草稿会保留。点侧栏底部的「退出登录」返回登录页。发送后逐步显示回答，停止后保留已收到的文字。手机重连后按服务端快照恢复对话。若 [Go 与 Agent 的连接](../server/agent/README.md#登录后的对话)也曾断开，原对话的历史会丢失，重连后从新对话开始。Android 登录后仍进入账号页。
+iOS 和 Android 登录或恢复成功后直接进入对话。加载历史消息时，页面中央显示三点动画。确认没有历史消息后才显示「我能帮你做什么」。点左上角的菜单按钮展开账号侧栏，邮箱下方显示连接状态圆点和服务器地址。绿点表示已连接，断开时可点「重试连接」。点侧栏外的遮罩返回对话，草稿会保留。点侧栏底部的「退出登录」返回登录页。发送后逐步显示回答，停止后保留已收到的文字。手机重连后按服务端快照恢复对话。若 [Go 与 Agent 的连接](../server/agent/README.md#登录后的对话)也曾断开，原对话的历史会丢失，重连后从新对话开始。
 
 iOS 使用 Keychain，Android 使用 Keystore 支撑的加密存储。首次启动创建设备标识，成功登录后保存会话以供下次启动恢复。App 在后台暂停连接，回到前台恢复。
 
@@ -13,7 +13,7 @@ iOS 使用 Keychain，Android 使用 Keystore 支撑的加密存储。首次启�
 [TS 入口](src/gateway.ts)和 [Rust 入口](rust/src/lib.rs)共用一个进程内 Gateway。NSH 只绑定 `GatewayEndpoint` 的 `open`、`send`、`receive` 和 `close`。新增业务方法时，在[移动契约](../contracts/proto/xiaowei/mobile/)声明，新增 service 时也将全名加入 [mobile/rust 的绑定配置](../gateway/rust/business_binding_config.rs)。执行 `just gen` 后，在服务提供方注册 handler，在调用方使用生成类型和 Gateway client。无需为业务方法添加 NSH 宏。
 
 - TS 调用 Rust 的 `Account`。移动端使用单服务器，前后台切换分别调用 `Activate` 和 `Pause`。[Rust 账号模块](rust/src/account.rs)为登录补齐本机设备 ID，将请求转换成 `xiaowei.server.LoginRequest` 交给 `xiaowei-mobile`。会话令牌留在 Rust 侧。
-- iOS 对话页通过 `Chat` 观察、发送和停止。[Rust 适配层](rust/src/chat.rs) 复用登录后的认证 WebSocket 访问 [Assistant 服务](../server/agent/README.md#登录后的对话)，把快照和逐项增量转换为完整轮次。取消观察仅停止接收更新，只有显式停止才中断回答。模型配置和密钥留在 Go 服务端。
+- 对话页通过 `Chat` 观察、发送和停止。[Rust 适配层](rust/src/chat.rs) 复用登录后的认证 WebSocket 访问 [Assistant 服务](../server/agent/README.md#登录后的对话)，把快照和逐项增量转换为完整轮次。取消观察仅停止接收更新，只有显式停止才中断回答。模型配置和密钥留在 Go 服务端。
 - [Rust 观察器](rust/src/gateway.rs)从共享客户端订阅连接状态，反向调用 TS 的 `ConnectionObserver.Changed`，等 TS 确认后再取下一条。界面销毁时关闭端点并停止订阅。
 
 ## 准备
@@ -86,4 +86,4 @@ node mobile/tests/verify-account.mjs --target ios --device <模拟器 UDID>
 node mobile/tests/verify-account.mjs --target android --device <设备 ID>
 ```
 
-隔离验证入口使用 Go WebSocket fixture 和独立存储命名空间，验证错密码、登录、认证连接、凭据轮换、恢复和退出。iOS 的 NSH 自动用例使用模拟器，另用独立测试入口验证对话增量、停止和失败后的交互。模拟器用例与常规包使用不同的 Keychain 标识。真机验收直接用 `just ios` 打开产品 App，并在机上操作。验证打包时使用 `nsh package mobile --target ios` 或 `nsh package mobile --target android`，签名及架构参数见 [NSH 打包说明](https://github.com/longbridge/nsh/blob/v0.8.1/website/docs/packaging.md)。
+隔离验证入口使用 Go WebSocket fixture 和独立存储命名空间，验证错密码、登录、认证连接、凭据轮换、恢复和退出。两端共用登录后的对话页和账号抽屉用例，另用独立测试入口验证对话增量、停止、追问、失败恢复和多行输入。iOS 自动用例使用模拟器，与常规包使用不同的 Keychain 标识。真机验收使用 `just ios` 或 `just android` 打开产品 App，并在机上操作。验证打包时使用 `nsh package mobile --target ios` 或 `nsh package mobile --target android`，签名及架构参数见 [NSH 打包说明](https://github.com/longbridge/nsh/blob/v0.8.1/website/docs/packaging.md)。
