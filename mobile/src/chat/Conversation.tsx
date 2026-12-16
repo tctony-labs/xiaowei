@@ -10,7 +10,7 @@ import {
   Text,
   View,
 } from "nsh";
-import { Button, Input, Toast } from "nsh/base";
+import { Button, Input, TextView, Toast } from "nsh/base";
 import { ChatStatus } from "proto-mobile-ts";
 import send from "../../assets/send.svg";
 import type { ChatClient } from "../gateway";
@@ -129,6 +129,34 @@ function ActivityDots(props: { testID: string; label: string }) {
   );
 }
 
+function AssistantReply(props: { text: string; status: ChatStatus }) {
+  const running = () => props.status === ChatStatus.RUNNING;
+  const caret = () => (running() ? <ActivityDots testID="chat.dots" label="正在回答" /> : null);
+
+  return (
+    <View class="gap-3">
+      {/* TextView 需要有正文才能在末尾显示动画。 */}
+      <If when={props.text} else={caret()}>
+        <TextView
+          markdown={props.text}
+          options={{ streaming: running(), preserveLineBreaks: true, images: false }}
+          streamingCaret={caret()}
+          selectable
+          links="open"
+          class="text-[17px] text-[#14243b]"
+          styles={{ paragraph: { lineHeight: 27 } }}
+        />
+      </If>
+      <If when={props.status === ChatStatus.STOPPED}>
+        <Text class="text-sm text-[#69768a]">已停止</Text>
+      </If>
+      <If when={props.status === ChatStatus.FAILED}>
+        <Text class="text-sm text-[#bb3939]">回答未完成，请重新发送。</Text>
+      </If>
+    </View>
+  );
+}
+
 export function Conversation(props: { client: () => ChatClient | undefined; topInset?: number }) {
   const chat = createConversation(props.client);
   let scroll!: ScrollRef;
@@ -177,20 +205,7 @@ export function Conversation(props: { client: () => ChatClient | undefined; topI
                     {message().user}
                   </Text>
                 </View>
-                <View class="gap-3">
-                  <Text class="text-[17px] text-[#14243b]" style={{ lineHeight: 27 }}>
-                    {message().reply}
-                    <If when={message().status === ChatStatus.RUNNING}>
-                      <ActivityDots testID="chat.dots" label="正在回答" />
-                    </If>
-                  </Text>
-                  <If when={message().status === ChatStatus.STOPPED}>
-                    <Text class="text-sm text-[#69768a]">已停止</Text>
-                  </If>
-                  <If when={message().status === ChatStatus.FAILED}>
-                    <Text class="text-sm text-[#bb3939]">回答未完成，请重新发送。</Text>
-                  </If>
-                </View>
+                <AssistantReply text={message().reply} status={message().status} />
               </View>
             )}
           </Each>

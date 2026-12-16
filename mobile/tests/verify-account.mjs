@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -82,6 +83,9 @@ try {
       await run(tools.adb, ["-s", device, "reverse", port, port]);
     }
   }
+  // NSH 0.10 can skip Cargo even when the fixture URLs read by option_env! change.
+  // Let Cargo check them on each run while keeping its incremental build artifacts.
+  rmSync(join(app, ".nsh/rust/.built"), { recursive: true, force: true });
   await run(nshCommand(), ["test", ".", "--target", target, "--device", device], {
     cwd: app,
     env: {

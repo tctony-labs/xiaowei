@@ -18,7 +18,7 @@ function ChatFixture() {
           create(ChatTurnSchema, {
             runId: "1",
             user: "上一条消息",
-            reply: "之前的回答",
+            reply: "**之前的回答**",
             status: ChatStatus.DONE,
           }),
         );
@@ -58,9 +58,16 @@ function ChatFixture() {
       }
 
       // Exercise both orderings between the send receipt and the first stream update.
-      if (user !== "先确认") publish({ ...turn, reply: "海风" });
+      const markdown = user === "**明信片**";
+      if (user !== "先确认") {
+        publish({ ...turn, reply: markdown ? "## 海边\n\n**海风" : "海风" });
+      }
+
       finish = setTimeout(() => {
-        const done = { ...turn, reply: "海风吹过来，我就想起了你。", status: ChatStatus.DONE };
+        const reply = markdown
+          ? "## 海边\n\n**海风**\n\n- 沙滩\n- 海浪\n\n```ts\nconst sea = 1;\n```"
+          : "海风吹过来，我就想起了你。";
+        const done = { ...turn, reply, status: ChatStatus.DONE };
         turns[turns.length - 1] = done;
         publish(done);
       }, 1200);

@@ -61,6 +61,26 @@ test("dots follow only the active reply and stop preserves the partial answer", 
   app.dispose();
 }, 25_000);
 
+test("only replies render Markdown as they stream and finish", async () => {
+  const app = await open("./tests/ChatFixture.tsx", { clock: {} });
+  await app.type("id:chat.input", "**明信片**");
+  await app.press("id:chat.send");
+  await app.clock?.runFor(500);
+  expect(app.texts()).toContain("**明信片**");
+  expect(app.texts()).toContain("海边");
+  // The inline caret adds an object replacement character after the last word.
+  expect(app.texts().some((text) => text.startsWith("海风"))).toBe(true);
+  expect(app.count("id:chat.dots")).toBe(1);
+
+  await app.clock?.runFor(1000);
+  expect(app.count("text:海边")).toBe(1);
+  expect(app.texts()).toContain("海风");
+  expect(app.texts()).toContain("沙滩");
+  expect(app.texts()).toContain("const sea = 1;");
+  expect(app.shows("id:chat.dots")).toBe(false);
+  app.dispose();
+}, 25_000);
+
 test("a failed answer ends generation and leaves the composer usable", async () => {
   const app = await open("./tests/ChatFixture.tsx", { clock: {} });
   await app.type("id:chat.input", "失败");
@@ -79,6 +99,7 @@ test("a receipt before the first update renders one turn only", async () => {
   await app.type("id:chat.input", "先确认");
   await app.press("id:chat.send");
   await app.waitFor("id:chat.stop");
+  expect(app.count("id:chat.dots")).toBe(1);
   expect(app.value("id:chat.input")).toBe("");
   expect(app.count("text:先确认")).toBe(1);
   await app.clock?.runFor(1400);
