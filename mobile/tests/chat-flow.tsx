@@ -1,5 +1,30 @@
 import { expect, open, test } from "nsh/test";
 
+test("only a right swipe from the left edge opens the account drawer", async () => {
+  const app = await open("./tests/ChatFixture.tsx", { host: { params: { drawer: true } } });
+  const drawer = "id:account.logout";
+  const edge = "id:edge";
+
+  await app.drag("id:center", { x: 160 });
+  expect(app.shows(drawer)).toBe(false);
+  await app.drag(edge, { x: 30 });
+  await app.waitUntil(() => !app.shows(drawer));
+
+  await app.drag(edge, { x: 230 });
+  await app.waitFor(drawer);
+  const button = app.layout(drawer);
+  if (!button) throw new Error("找不到退出登录按钮");
+  await app.press(drawer, { position: { x: button.width + 44, y: button.height / 2 } });
+  await app.waitUntil(() => !app.shows(drawer));
+
+  const before = app.layout(edge);
+  if (!before) throw new Error("找不到左缘滑动起点");
+  await app.drag(edge, { y: -110 });
+  expect(app.shows(drawer)).toBe(false);
+  expect(app.layout(edge)?.y).toBeLessThan(before.y);
+  app.dispose();
+}, 25_000);
+
 test("loading stays visible until the first snapshot arrives after a retry", async () => {
   const app = await open("./tests/ChatFixture.tsx", {
     clock: {},

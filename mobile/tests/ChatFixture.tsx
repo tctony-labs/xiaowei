@@ -1,10 +1,27 @@
 import { create } from "@bufbuild/protobuf";
-import { cleanup, host, mount, View } from "nsh";
+import { cleanup, host, mount, Scroll, View } from "nsh";
 import { ChatStatus, type ChatTurn, ChatTurnSchema, ChatUpdateSchema } from "proto-mobile-ts";
+import logo from "../assets/logo.png";
+import { ChatLayout } from "../src/chat/ChatLayout";
 import { Conversation } from "../src/chat/Conversation";
 import type { ChatClient } from "../src/gateway";
 
 function ChatFixture() {
+  if (host.params.drawer) {
+    // NSH starts a drag at the center of the selected view.
+    return (
+      <ChatLayout logo={logo} email="test@example.test" logout={() => {}}>
+        <Scroll class="flex-1">
+          <View class="h-60" />
+          <View testID="center" class="h-20">
+            <View testID="edge" class="h-20 w-4" />
+          </View>
+          <View class="h-[1200px]" />
+        </Scroll>
+      </ChatLayout>
+    );
+  }
+
   const sessionId = "test-session";
   const turns: ChatTurn[] = [];
   let publish: (turn: ChatTurn) => void;
