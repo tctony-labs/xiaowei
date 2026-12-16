@@ -9,7 +9,7 @@ fixture = []
 [dependencies]
 futures-util = "0.3"
 log = "0.4"
-nsh-core = "=0.8.1"
+nsh-core = "=0.10.0"
 prost = { workspace = true }
 proto-mobile-rs = { path = "../../contracts/out/proto-mobile-rs" }
 xw-gateway = { path = "../../gateway/rust", features = ["nsh"] }

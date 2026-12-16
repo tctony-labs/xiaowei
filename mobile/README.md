@@ -50,7 +50,7 @@ iOS 真机签名在本地 `mobile/.ios-signing.json` 设置，文件由 Git 忽�
 
 iOS 模拟器和 Android 模拟器、真机使用 `nsh run`。保持开发命令运行，保存 TSX 后界面会自动刷新。Rust 改动需要重新编译并重启原生宿主，若 NSH 未自动完成，按 `r`。iOS 真机由 NSH 打包签名，再由 Xcode 的 `devicectl` 安装与启动。TSX 随签名包交付，修改 TSX 或 Rust 后都要按 `r` 重新打包安装。日志入口见[移动端日志](docs/console-logging.md)。
 
-`just ios` 在模拟器上使用 NSH 默认开发宿主 `NshDev`（`com.longbridge.nsh.host`）。真机包使用 [nsh.json](nsh.json) 中的应用标识 `com.tctony.xiaowei`、名称「小微」和图标。
+`just ios` 在模拟器和真机上都使用 [nsh.json](nsh.json) 中的应用标识 `com.tctony.xiaowei`、名称「小微」和图标。
 
 ### 连接本地服务器
 
@@ -76,7 +76,7 @@ import "./tests/ChatFixture";
 
 ## 检查和验收
 
-如果使用自动下载的 NSH，直接调用 `nsh` 时使用仓库根下的 `target/mobile-tools/nsh-v0.8.1/nsh/bin/nsh`。
+如果使用自动下载的 NSH，直接调用 `nsh` 时使用仓库根下的 `target/mobile-tools/nsh-v0.10.0/nsh/bin/nsh`。
 
 ```sh
 nsh check mobile
@@ -86,4 +86,4 @@ node mobile/tests/verify-account.mjs --target ios --device <模拟器 UDID>
 node mobile/tests/verify-account.mjs --target android --device <设备 ID>
 ```
 
-隔离验证入口使用 Go WebSocket fixture 和独立存储命名空间，验证错密码、登录、认证连接、凭据轮换、恢复和退出。两端共用登录后的对话页和账号抽屉用例，另用独立测试入口验证对话增量、停止、追问、失败恢复和多行输入。iOS 自动用例使用模拟器，与常规包使用不同的 Keychain 标识。真机验收使用 `just ios` 或 `just android` 打开产品 App，并在机上操作。验证打包时使用 `nsh package mobile --target ios` 或 `nsh package mobile --target android`，签名及架构参数见 [NSH 打包说明](https://github.com/longbridge/nsh/blob/v0.8.1/website/docs/packaging.md)。
+隔离验证入口使用 Go WebSocket fixture 和独立存储命名空间，验证错密码、登录、认证连接、凭据轮换、恢复和退出。两端共用登录后的对话页和账号抽屉用例，另用独立测试入口验证对话增量、停止、追问、失败恢复和多行输入。iOS 自动用例使用模拟器，与常规包使用不同的 Keychain 标识。真机验收使用 `just ios` 或 `just android` 打开产品 App，并在机上操作。验证打包时使用 `nsh package mobile --target ios` 或 `nsh package mobile --target android`，签名及架构参数见 [NSH 打包说明](https://github.com/longbridge/nsh/blob/v0.10.0/website/docs/packaging.md)。

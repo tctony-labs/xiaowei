@@ -49,7 +49,7 @@ iOS 无工具对话 MVP 已通过[真机验收](2026-11-30-super-agent.md#outcom
 
 ### NSH 移动技术栈
 
-采用 NSH 0.8.1 的 TSX + Rust 模式。iOS 通过 UIKit 渲染，Android 通过原生 View 渲染，两端共用移动页面。前端参考桌面登录和账号页的交互与设计，用 NSH 组件和 signals 实现移动页面。现有 React Hooks、DOM／CSS 和 Electron 接口的依赖在移植时按 NSH 的运行时与平台 API 适配。[NSH 项目](https://github.com/longbridge/nsh) · [NSH 响应式模型](https://nsh.dev/docs/reactivity)
+采用 [NSH](../../../mobile/nsh.json) 的 TSX + Rust 模式。iOS 通过 UIKit 渲染，Android 通过原生 View 渲染，两端共用移动页面。前端参考桌面登录和账号页的交互与设计，用 NSH 组件和 signals 实现移动页面。现有 React Hooks、DOM／CSS 和 Electron 接口的依赖在移植时按 NSH 的运行时与平台 API 适配。[NSH 项目](https://github.com/longbridge/nsh) · [NSH 响应式模型](https://nsh.dev/docs/reactivity)
 
 | 能力 | 分工 | 接入边界 |
 | --- | --- | --- |
@@ -200,3 +200,5 @@ NSH 登录及连接已完成双平台真机验收。下一片为 03 的单服务
 - 登录页加大标题行高，键盘弹出时缩小可滚动区域并减少表单顶部留白。Android 真机测得密码框和登录按钮都在键盘上方。按用户要求，iOS 在该界面修改后未重新安装运行。
 - 登录提交时清理旧错误并显示进行中状态，登录成功时一并更新账号结果和连接状态，真实失败在请求结算后显示。
 - 共享移动 Rust 13 项测试、Swift／Kotlin 绑定回归及桌面账号 14 项测试通过。NSH 真机会话轮换、冷重启和错误路径还需通过独立验收用例复验。
+
+2026-12-16 将 NSH CLI、iOS／Android 运行时和 Rust 依赖升级到 0.10.0。两端模拟器各通过 8 项账号和对话回归，`just ios` 在 iPhone 17 Pro 模拟器上以小微的应用标识启动并连接成功。

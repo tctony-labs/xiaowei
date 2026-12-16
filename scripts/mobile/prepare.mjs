@@ -22,11 +22,11 @@ import {
 } from "./toolchain.mjs";
 
 const checksums = {
-  "0.8.1": {
-    "macos-arm64": "9ecbf28fb7ecca8793c07adda622df5aaed51bf16bdd148c98738750f2f12c55",
-    "macos-x86_64": "a33ea6be3e9bfbdc15506d17cd7502d9b95a8c6df77be1808e84311c09f59b6d",
-    "linux-arm64": "abce29ca4316c14785978327860d378a9e44701bb3c91d1468073841166ba63e",
-    "linux-x86_64": "3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076",
+  "0.10.0": {
+    "macos-arm64": "023f7b2d5c6fa2cc8d4bfe7e65810424234bdd0b3eb4f2f7d0f4dfec96026301",
+    "macos-x86_64": "e50753a0232b90156100cb08f211113f7cc736a37411e76653791b00cf420753",
+    "linux-arm64": "0643a527b37af73b76e7ca6bd15b98c90bbebc010be6221e6d6731ef1c556025",
+    "linux-x86_64": "e3cf02629ba3efc781f76a60a29b7a85d89c5fba700dc868f346136f987e7f01",
   },
 };
 
