@@ -50,15 +50,15 @@ iOS 真机签名在本地 `mobile/.ios-signing.json` 设置，文件由 Git 忽�
 
 在 `just ios` 或 `just android` 的交互终端直接按 `r`，在原设备重新编译并启动，无需回车或重新选设备。构建失败后可以按 `r` 重试。`Ctrl+C` 退出开发命令。
 
-iOS 模拟器和 Android 模拟器、真机使用 `nsh run`。保持开发命令运行，保存 TSX 后界面会自动刷新。Rust 改动需要重新编译并重启原生宿主，若 NSH 未自动完成，按 `r`。iOS 真机由 NSH 打包签名，再由 Xcode 的 `devicectl` 安装与启动。TSX 随签名包交付，修改 TSX 或 Rust 后都要按 `r` 重新打包安装。日志入口见[移动端日志](docs/console-logging.md)。
+iOS 和 Android 的模拟器、真机都使用 `nsh run`。保持开发命令运行，保存 TSX 后界面会自动刷新。Rust 改动需要重新编译并重启原生宿主，若 NSH 未自动完成，按 `r`。日志入口见[移动端日志](docs/console-logging.md)。
 
-`just ios` 在模拟器和真机上都使用 [nsh.json](nsh.json) 中的应用标识 `com.tctony.xiaowei`、名称「小微」和图标。
+`just ios` 在模拟器和真机上都使用 [nsh.json](nsh.json) 中的应用标识 `com.tctony.xiaowei`、名称「小微」和图标。真机首次启动开发宿主时，请允许「本地网络」访问，确保 iPhone 能通过局域网连接 Mac。终端显示 `iPhone connected` 后即可热重载，无需打开登录页的「连接本地服务器」。
 
 ### 连接本地服务器
 
 先按[服务端本地开发](../server/README.md#本地开发)启动 `just server`，再在调试版登录按钮下方打开「连接本地服务器」。首次默认连接线上，调试版记住上次选择。切换时会清空表单并重新连接，登录态按服务器地址分别保存和恢复。已登录时先退出账号，再切换服务器。
 
-- iOS 模拟器直接访问 Mac 上的 `http://127.0.0.1:10001`。通过 `just ios` 安装的真机包只连接线上。
+- iOS 模拟器直接访问 Mac 上的 `http://127.0.0.1:10001`。iOS 真机上的这个地址指向手机本身，连接线上服务时保持开关关闭。
 - Android 模拟器和真机都访问 `http://127.0.0.1:10001`。`just android` 在启动和按 `r` 重启时执行 `adb -s <设备 ID> reverse tcp:10001 tcp:10001`，将设备上的连接转发到开发机。若 ADB 重连后转发消失，按 `r` 恢复。
 
 ## UI 原型开发

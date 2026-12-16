@@ -52,34 +52,30 @@ test("r waits for the previous host to close and launches the same device once",
   assert.equal(children.length, 2);
 });
 
-test("r retries a failed build and can relaunch a finished phone installation", async () => {
+test("r retries a failed iOS build and relaunches an exited development host", async () => {
   const { input, signals, children, options } = terminal();
-  const done = runMobileDevelopment(async (run) => {
-    await run("nsh", ["package"]);
-    await run("xcrun", ["install"]);
-  }, options);
+  const args = ["run", ".", "--target", "ios", "--device", "phone", "--sign", "dev"];
+  const done = runMobileDevelopment((run) => run("nsh", args), options);
   children[0].child.emit("close", 1);
   await setImmediate();
   input.write("r");
   await setImmediate();
   children[1].child.emit("close", 0);
   await setImmediate();
-  children[2].child.emit("close", 0);
-  await setImmediate();
   input.write("r");
   await setImmediate();
   assert.deepEqual(
-    children.map(({ program }) => program),
-    ["nsh", "nsh", "xcrun", "nsh"],
+    children.map(({ args }) => args),
+    [args, args, args],
   );
   signals.emit("SIGHUP");
-  children[3].child.emit("close", null, "SIGINT");
+  children[2].child.emit("close", null, "SIGINT");
   await done;
-  assert.equal(children.length, 4);
+  assert.equal(children.length, 3);
   assert.equal(input.isRaw, false);
 });
 
-test("noninteractive installation exits without waiting for a key", async () => {
+test("noninteractive development exits without waiting for a key", async () => {
   const { input, options } = terminal();
   input.isTTY = false;
   await runMobileDevelopment(async () => {}, options);

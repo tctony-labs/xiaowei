@@ -114,9 +114,6 @@ cmux send --workspace "$cmux_workspace" --surface "$cmux_surface" 'r'
 
 需要重启时，核对交互终端的前台进程仍是本工作区的 `scripts/mobile/dev.mjs`，确认平台和目标设备后，发送小写 `r`，无需回车。控制脚本会在原设备重新编译并启动，Android 会重新设置端口转发。编译失败后修复问题，再按 `r` 重试。若原命令已退出，重新运行对应的 just 命令。
 
-| 运行方式 | 修改 TSX | 修改移动端 Rust 或原生依赖 |
-| --- | --- | --- |
-| iOS 模拟器、Android 模拟器和真机（`nsh run`） | 保持开发命令运行，保存后检查自动刷新和界面变化 | 需要重新编译并重启原生宿主。若 NSH 未自动完成，在原终端按 `r` |
-| iOS 真机（`nsh package`） | 按 `r` 重新打包、安装并启动 | 按 `r` 重新打包、安装并启动 |
+iOS 和 Android 的模拟器、真机都使用 `nsh run`。修改 TSX 时保持开发命令运行，保存后检查自动刷新和界面变化。iOS 真机先确认终端显示 `iPhone connected`，若未连接，检查手机的本地网络权限和到 Mac 的网络连通性。
 
-通过[移动端日志](../../../mobile/docs/console-logging.md)和设备上的实际行为确认更新。Rust 改动要看到原生重建成功且新宿主已运行，单凭 TSX 刷新无法判断。移动端不使用桌面端的 `just rs` 或服务端的 `a`。
+通过[移动端日志](../../../mobile/docs/console-logging.md)和设备上的实际行为确认更新。Rust 或原生依赖改动要看到原生重建成功且新宿主已运行，若 NSH 未自动完成，在原终端按 `r`。移动端不使用桌面端的 `just rs` 或服务端的 `a`。

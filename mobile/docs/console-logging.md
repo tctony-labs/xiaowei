@@ -2,7 +2,7 @@
 
 NSH 把 iOS App 日志写入 Unified Logging，把 Android App 日志写入 logcat。账号 Rust 模块记录登录会话保存、凭据检查点、连接状态、失败类别及关闭，关键日志包含原始 Rust 文件和行号。
 
-- iOS 真机在 macOS 的 Console 中选择设备，按子系统 `com.tctony.xiaowei` 过滤。
+- iOS 开发日志在 `just ios` 的终端中查看。查看真机系统日志时，在 macOS 的 Console 中选择设备，按子系统 `com.tctony.xiaowei` 过滤。
 - Android 在 `just android` 的终端中查看开发日志，也可使用 `adb -s <设备 ID> logcat -s nsh`。
 - 定位 TSX 异常时，在 `mobile/` 下执行 `nsh build`，再使用生成的 source map。
 

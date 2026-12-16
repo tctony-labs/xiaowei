@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -72,6 +73,8 @@ function fixture(t) {
     PATH: `${cwd}/bin:${process.env.PATH}`,
     LOG: join(cwd, "calls"),
     XIAOWEI_NSH_BIN: "",
+    XIAOWEI_IOS_SIGN: undefined,
+    XIAOWEI_IOS_PROFILE: undefined,
     JAVA_HOME: cwd,
     ANDROID_HOME: join(cwd, "sdk"),
     ANDROID_NDK_HOME: "",
@@ -93,7 +96,7 @@ test("just ios and android prepare missing dependencies before starting the chos
   assert.match(ios.calls, /pnpm install --frozen-lockfile/);
   assert.match(ios.calls, /rustup target add (aarch64-apple-ios-sim|x86_64-apple-ios)\n/);
   assert.match(ios.calls, /nsh component add ios[\s\S]*nsh run \. --target ios --device sim/);
-  assert.doesNotMatch(ios.calls, /sdkmanager|javac/);
+  assert.doesNotMatch(ios.calls, /sdkmanager|javac|--sign|--profile/);
 
   const android = start("android", "phone");
   assert.equal(android.status, 0, android.stderr);
@@ -105,6 +108,47 @@ test("just ios and android prepare missing dependencies before starting the chos
   const repeat = start("android", "phone");
   assert.equal(repeat.status, 0, repeat.stderr);
   assert.doesNotMatch(repeat.calls, /pnpm|rustup target add|sdkmanager|curl/);
+});
+
+test("just ios starts a signed development host on a paired phone", (t) => {
+  const { cwd, start, stub } = fixture(t);
+  const phone = {
+    hardwareProperties: { reality: "physical", platform: "iOS", udid: "phone" },
+    connectionProperties: { pairingState: "paired", tunnelState: "connected" },
+    deviceProperties: { name: "iPhone" },
+  };
+  const devices = JSON.stringify({ result: { devices: [phone] } });
+  stub(
+    "bin/xcrun",
+    `
+    if [ "$1" = devicectl ]; then
+      echo '${devices}' > "$5"
+    else
+      echo '{"devices":{}}'
+    fi
+  `,
+  );
+
+  const missing = start("ios", "phone");
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /\.ios-signing\.json/);
+  assert.doesNotMatch(missing.calls, /nsh run|nsh package/);
+
+  const profile = "My App.mobileprovision";
+  writeFileSync(join(cwd, "mobile", profile), "");
+  writeFileSync(
+    join(cwd, "mobile/.ios-signing.json"),
+    JSON.stringify({ sign: "Apple Development: Test", profile }),
+  );
+  const result = start("ios", "phone");
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(
+    result.calls.includes(
+      "nsh run . --target ios --device phone --sign Apple Development: Test --profile " +
+        realpathSync(join(cwd, "mobile", profile)),
+    ),
+  );
+  assert.doesNotMatch(result.calls, /nsh package|devicectl device install/);
 });
 
 test("an invalid explicit NSH binary stops before installation or device selection", (t) => {

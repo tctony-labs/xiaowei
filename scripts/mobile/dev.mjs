@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emitKeypressEvents } from "node:readline";
@@ -8,7 +8,7 @@ import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { prepareMobile } from "./prepare.mjs";
-import { config, iosProfilePath, mobile } from "./toolchain.mjs";
+import { iosProfilePath, mobile } from "./toolchain.mjs";
 
 function output(program, args, options) {
   return execFileSync(program, args, {
@@ -142,7 +142,7 @@ async function bootAndroid(tools, name) {
   throw new Error(`Android 模拟器 ${name} 未在两分钟内启动完成。`);
 }
 
-async function runIosDevice(run, nsh, device) {
+function iosSigningArgs() {
   const signingFile = join(mobile, ".ios-signing.json");
   const local = existsSync(signingFile) ? JSON.parse(readFileSync(signingFile, "utf8")) : {};
   const sign = process.env.XIAOWEI_IOS_SIGN ?? local.sign;
@@ -150,41 +150,7 @@ async function runIosDevice(run, nsh, device) {
   if (!sign || !profile) {
     throw new Error("iOS 真机需在 mobile/.ios-signing.json 配置 sign 和 profile。");
   }
-  const directory = mkdtempSync(join(tmpdir(), "xiaowei-ipa-"));
-  try {
-    await run(nsh, [
-      "package",
-      ".",
-      "--target",
-      "ios",
-      "--sign",
-      sign,
-      "--profile",
-      iosProfilePath(profile),
-      "-o",
-      directory,
-    ]);
-    const ipa = readdirSync(directory).find((name) => name.endsWith(".ipa"));
-    if (!ipa) throw new Error("iOS 构建缺少 IPA 产物。");
-    await run("ditto", ["-x", "-k", join(directory, ipa), directory]);
-    const payload = join(directory, "Payload");
-    const bundle = readdirSync(payload).find((name) => name.endsWith(".app"));
-    if (!bundle) throw new Error("iOS 安装包缺少 App。");
-    const app = join(payload, bundle);
-    await run("xcrun", ["devicectl", "device", "install", "app", "--device", device, app]);
-    await run("xcrun", [
-      "devicectl",
-      "device",
-      "process",
-      "launch",
-      "--terminate-existing",
-      "--device",
-      device,
-      config.id,
-    ]);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  return ["--sign", sign, "--profile", iosProfilePath(profile)];
 }
 
 export async function runMobileDevelopment(
@@ -250,7 +216,6 @@ export async function runMobileDevelopment(
         print(`${error.message}，按 r 重试。`);
       }
       if (!input.isTTY || stopping) break;
-      // A signed iOS installation finishes before the next keypress.
       if (!restarting) {
         await new Promise((resolve) => {
           wake = resolve;
@@ -295,12 +260,13 @@ async function main([platform, argument = "", ...extra]) {
   const device = choice.avd ? await bootAndroid(tools, choice.id) : choice.id;
   writeFileSync(file, `${choice.id}\n`);
   await runMobileDevelopment(async (run) => {
-    if (choice.physical) return runIosDevice(run, nsh, device);
+    const args = ["run", ".", "--target", platform, "--device", device];
+    if (choice.physical) args.push(...iosSigningArgs());
     if (tools) {
       output(tools.adb, ["-s", device, "reverse", "tcp:10001", "tcp:10001"], { env: tools.env });
       console.log(`Android ${device} 已转发本地服务器端口 10001`);
     }
-    await run(nsh, ["run", ".", "--target", platform, "--device", device], { env: tools?.env });
+    await run(nsh, args, { env: tools?.env });
   });
 }
 
