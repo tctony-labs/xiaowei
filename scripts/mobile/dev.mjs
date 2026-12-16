@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emitKeypressEvents } from "node:readline";
@@ -8,7 +8,7 @@ import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { prepareMobile } from "./prepare.mjs";
-import { iosProfilePath, mobile } from "./toolchain.mjs";
+import { config, iosProfilePath, mobile } from "./toolchain.mjs";
 
 function output(program, args, options) {
   return execFileSync(program, args, {
@@ -153,6 +153,56 @@ function iosSigningArgs() {
   return ["--sign", sign, "--profile", iosProfilePath(profile)];
 }
 
+function installRelease(nsh, device, physicalIOS, tools) {
+  const directory = mkdtempSync(join(tmpdir(), "xiaowei-release-"));
+  const options = { cwd: mobile, stdio: "inherit", env: tools?.env };
+  try {
+    if (!physicalIOS) {
+      const target = tools ? "android" : "ios-simulator";
+      const args = ["package", ".", "--target", target, "--run", "--device", device];
+      if (tools) {
+        const abi = output(tools.adb, ["-s", device, "shell", "getprop", "ro.product.cpu.abi"]);
+        args.push("--abi", abi);
+      }
+      execFileSync(nsh, [...args, "-o", directory], options);
+      return;
+    }
+
+    // NSH's --run only supports simulators on iOS. Install the signed app from the IPA.
+    const args = ["package", ".", "--target", "ios", ...iosSigningArgs(), "-o", directory];
+    execFileSync(nsh, args, options);
+    const ipa = readdirSync(directory).find((name) => name.endsWith(".ipa"));
+    if (!ipa) throw new Error("iOS 构建缺少 IPA 产物。");
+    execFileSync("ditto", ["-x", "-k", join(directory, ipa), directory], options);
+
+    const payload = join(directory, "Payload");
+    const bundle = readdirSync(payload).find((name) => name.endsWith(".app"));
+    if (!bundle) throw new Error("iOS 安装包缺少 App。");
+    const app = join(payload, bundle);
+    execFileSync(
+      "xcrun",
+      ["devicectl", "device", "install", "app", "--device", device, app],
+      options,
+    );
+    execFileSync(
+      "xcrun",
+      [
+        "devicectl",
+        "device",
+        "process",
+        "launch",
+        "--terminate-existing",
+        "--device",
+        device,
+        config.id,
+      ],
+      options,
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 export async function runMobileDevelopment(
   launch,
   { input = process.stdin, signals = process, print = console.log, spawnProcess = spawn } = {},
@@ -234,12 +284,19 @@ export async function runMobileDevelopment(
   }
 }
 
-async function main([platform, argument = "", ...extra]) {
-  if (!["ios", "android"].includes(platform) || extra.length) {
-    throw new Error("用法：just ios [设备 ID | -s] 或 just android [设备 ID、AVD 名称或 -s]");
+async function main([platform, ...args]) {
+  const release = args.includes("--release");
+  if (release) args.splice(args.indexOf("--release"), 1);
+  const [argument = ""] = args;
+  const reselect = argument === "-s";
+  if (
+    !["ios", "android"].includes(platform) ||
+    args.length > 1 ||
+    (argument.startsWith("-") && !reselect)
+  ) {
+    throw new Error("用法：just ios|android [--release] [设备 ID、AVD 名称或 -s]");
   }
   const { nsh, tools } = prepareMobile(platform);
-  const reselect = argument === "-s";
   const file = join(mobile, `.${platform}-device-id`);
   const target = reselect ? "" : argument.trim() || savedTarget(file);
   const options = tools ? connectedAndroid(tools.adb) : iosDevices();
@@ -259,6 +316,11 @@ async function main([platform, argument = "", ...extra]) {
 
   const device = choice.avd ? await bootAndroid(tools, choice.id) : choice.id;
   writeFileSync(file, `${choice.id}\n`);
+  if (release) {
+    installRelease(nsh, device, choice.physical, tools);
+    return;
+  }
+
   await runMobileDevelopment(async (run) => {
     const args = ["run", ".", "--target", platform, "--device", device];
     if (choice.physical) args.push(...iosSigningArgs());

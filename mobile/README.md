@@ -47,8 +47,17 @@ iOS 真机签名在本地 `mobile/.ios-signing.json` 设置，文件由 Git 忽�
 | `just ios` | `just android` | 启动上次选定的设备；首次运行可从设备列表选择 |
 | `just ios -s` | `just android -s` | 改选设备并启动 |
 | `just ios <设备 ID>` | `just android <设备 ID 或 AVD 名称>` | 指定设备并保存选择 |
+| `just ios --release` | `just android --release` | 打包、安装并启动独立版，随后退出命令 |
 
-在 `just ios` 或 `just android` 的交互终端直接按 `r`，在原设备重新编译并启动，无需回车或重新选设备。构建失败后可以按 `r` 重试。`Ctrl+C` 退出开发命令。
+### 独立安装
+
+`--release` 沿用上次选择的设备，也可以和 `-s` 或设备 ID 一起用，例如 `just ios --release -s`。独立版和开发版共用应用标识，安装时会替换同一设备上的另一版本。独立版通过 `nsh package` 将界面和资源打进应用，关闭终端后仍能重新启动。登录和聊天需要联网访问线上服务。
+
+iPhone 沿用本机开发签名，脚本从签名 IPA 中取出 App，通过 `devicectl` 安装并启动。iOS 模拟器使用模拟器专用包。Android 仅打包所选设备的 CPU 架构，使用 NSH 默认的调试签名。该命令用于本机安装，不生成商店发布包。
+
+### 开发与热重载
+
+不传 `--release` 时，在 `just ios` 或 `just android` 的交互终端直接按 `r`，在原设备重新编译并启动，无需回车或重新选设备。构建失败后可以按 `r` 重试。`Ctrl+C` 退出开发命令。
 
 iOS 和 Android 的模拟器、真机都使用 `nsh run`。保持开发命令运行，保存 TSX 后界面会自动刷新。Rust 改动需要重新编译并重启原生宿主，若 NSH 未自动完成，按 `r`。日志入口见[移动端日志](docs/console-logging.md)。
 

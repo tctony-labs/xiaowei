@@ -189,12 +189,12 @@ build:
 clean:
     node scripts/clean.mjs
 
-# Run the mobile app on an iOS device or simulator.
+# Run on an iOS device or simulator. Add --release to install a standalone app.
 [positional-arguments]
-ios target="": prepare
-    @node scripts/mobile/dev.mjs ios "$1"
+ios *args: prepare
+    @node scripts/mobile/dev.mjs ios "$@"
 
-# Run the mobile app on an Android device or emulator.
+# Run on an Android device or emulator. Add --release to install a standalone app.
 [positional-arguments]
-android target="": prepare
-    @node scripts/mobile/dev.mjs android "$1"
+android *args: prepare
+    @node scripts/mobile/dev.mjs android "$@"

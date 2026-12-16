@@ -58,7 +58,16 @@ function fixture(t) {
   `,
   );
   stub("bin/javac", "exit 0");
-  stub("sdk/platform-tools/adb", "echo 'phone device model:Pixel'");
+  stub(
+    "sdk/platform-tools/adb",
+    `
+    if [ "$*" = "-s phone shell getprop ro.product.cpu.abi" ]; then
+      echo arm64-v8a
+    else
+      echo 'phone device model:Pixel'
+    fi
+  `,
+  );
   stub(
     "sdk/cmdline-tools/latest/bin/sdkmanager",
     `
@@ -81,9 +90,9 @@ function fixture(t) {
     ANDROID_NDK_ROOT: "",
   };
   writeFileSync(`${env.LOG}.targets`, "aarch64-apple-ios\naarch64-linux-android\n");
-  function start(platform, target) {
+  function start(platform, ...args) {
     writeFileSync(env.LOG, "");
-    const result = spawnSync("just", [platform, target], { cwd, env, encoding: "utf8" });
+    const result = spawnSync("just", [platform, ...args], { cwd, env, encoding: "utf8" });
     return { ...result, calls: readFileSync(env.LOG, "utf8") };
   }
   return { cwd, env, start, stub };
@@ -110,7 +119,33 @@ test("just ios and android prepare missing dependencies before starting the chos
   assert.doesNotMatch(repeat.calls, /pnpm|rustup target add|sdkmanager|curl/);
 });
 
-test("just ios starts a signed development host on a paired phone", (t) => {
+test("invalid mobile options fail before choosing a device", (t) => {
+  const { start } = fixture(t);
+  for (const args of [["--release", "--release"], ["--rel"], ["-s", "phone"]]) {
+    const result = start("ios", ...args);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /用法/);
+    assert.doesNotMatch(result.calls, /nsh|simctl/);
+  }
+});
+
+test("release packages and launches without hot reload or Android port forwarding", (t) => {
+  const { start } = fixture(t);
+  const ios = start("ios", "--release", "sim");
+  assert.equal(ios.status, 0, ios.stderr);
+  assert.match(ios.calls, /nsh package \. --target ios-simulator --run --device sim/);
+  assert.doesNotMatch(ios.calls, /nsh run|--sign/);
+
+  const android = start("android", "-s", "--release");
+  assert.equal(android.status, 0, android.stderr);
+  assert.match(
+    android.calls,
+    /nsh package \. --target android --run --device phone --abi arm64-v8a/,
+  );
+  assert.doesNotMatch(android.calls, /nsh run|reverse/);
+});
+
+test("just ios signs both the development host and standalone app for a paired phone", (t) => {
   const { cwd, start, stub } = fixture(t);
   const phone = {
     hardwareProperties: { reality: "physical", platform: "iOS", udid: "phone" },
@@ -121,7 +156,7 @@ test("just ios starts a signed development host on a paired phone", (t) => {
   stub(
     "bin/xcrun",
     `
-    if [ "$1" = devicectl ]; then
+    if [ "$1" = devicectl ] && [ "$2" = list ]; then
       echo '${devices}' > "$5"
     else
       echo '{"devices":{}}'
@@ -149,6 +184,35 @@ test("just ios starts a signed development host on a paired phone", (t) => {
     ),
   );
   assert.doesNotMatch(result.calls, /nsh package|devicectl device install/);
+
+  const missingIpa = start("ios", "--release");
+  assert.notEqual(missingIpa.status, 0);
+  assert.match(missingIpa.stderr, /IPA/);
+  assert.doesNotMatch(missingIpa.calls, /devicectl device install|process launch/);
+
+  stub(
+    "bin/nsh",
+    `
+    if [ "$1" = --version ]; then echo "nsh ${nshVersion} (test)"; fi
+    if [ "$1" = package ]; then
+      while [ "$1" != -o ]; do shift; done
+      touch "$2/My App.ipa"
+    fi
+  `,
+  );
+  stub("bin/ditto", 'mkdir -p "$4/Payload/My App.app"');
+  const release = start("ios", "--release");
+  assert.equal(release.status, 0, release.stderr);
+  assert.match(
+    release.calls,
+    /nsh package \. --target ios --sign Apple Development: Test --profile/,
+  );
+  assert.match(release.calls, /devicectl device install app --device phone .*Payload\/My App\.app/);
+  assert.match(
+    release.calls,
+    /process launch --terminate-existing --device phone com\.tctony\.xiaowei/,
+  );
+  assert.doesNotMatch(release.calls, /nsh run/);
 });
 
 test("an invalid explicit NSH binary stops before installation or device selection", (t) => {

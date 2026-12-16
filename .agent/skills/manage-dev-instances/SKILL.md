@@ -111,6 +111,7 @@ cmux send --workspace "$cmux_workspace" --surface "$cmux_surface" 'r'
 - iOS 用 `xcrun simctl list devices booted` 查看已启动的模拟器，指定已有设备用 `just ios <UDID>`。真机也可指定设备 ID。
 - Android 用 `adb devices -l` 查看已连接的真机和模拟器，指定设备用 `just android <设备 ID>`。按 AVD 名称运行 `just android <AVD 名称>` 时，脚本会复用或启动对应模拟器。联调本机服务时，在登录页开启「连接本地服务器」，用 `adb -s <设备 ID> reverse --list` 核对 `tcp:10001 tcp:10001`。
 - `just ios` 和 `just android` 默认使用上次选择，传 `-s` 重新选择。准备、签名和本地服务连接见 [移动端运行说明](../../../mobile/README.md#运行)。
+- 需要脱离开发机运行时，加 `--release` [安装独立版](../../../mobile/README.md#独立安装)。命令启动 App 后退出。以下重启和热重载流程只适用于开发版。
 
 需要重启时，核对交互终端的前台进程仍是本工作区的 `scripts/mobile/dev.mjs`，确认平台和目标设备后，发送小写 `r`，无需回车。控制脚本会在原设备重新编译并启动，Android 会重新设置端口转发。编译失败后修复问题，再按 `r` 重试。若原命令已退出，重新运行对应的 just 命令。
 
